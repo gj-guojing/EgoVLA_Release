@@ -12,7 +12,7 @@ video_saving_path=${11}
 additional_label=${12}
 use_per_step_instruction=${13}
 
-source /home/rchal97/code/clean_egovla/isaacsim/setup_conda_env.sh
+
 
 LOG_ROOT=logs
 

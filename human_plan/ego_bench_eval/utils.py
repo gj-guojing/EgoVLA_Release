@@ -349,6 +349,7 @@ def ik_step(
     
     action
 ):
+  env = getattr(env, "unwrapped", env)
   left_jacobin_idx = env.left_ee_idx-1
   right_jacobin_idx = env.right_ee_idx-1
 

@@ -1,4 +1,7 @@
 
+import pydantic
+import deepspeed
+import isaacsim
 import os
 import tqdm
 
@@ -120,22 +123,22 @@ def main():
         task_args.task,
         cfg=env_cfg
     )
-    env.cfg.randomize_idx = randomize_idxes[curr_random_idx]
+    env.unwrapped.cfg.randomize_idx = randomize_idxes[curr_random_idx]
     env.reset()
 
     # IK controllers
     command_type = "pose"
     left_ik_cfg = DifferentialIKControllerCfg(command_type=command_type, use_relative_mode=False, ik_method="dls")
-    left_ik_controller = DifferentialIKController(left_ik_cfg, num_envs=env.scene.num_envs, device=env.sim.device)
+    left_ik_controller = DifferentialIKController(left_ik_cfg, num_envs=env.unwrapped.scene.num_envs, device=env.unwrapped.sim.device)
     right_ik_cfg = DifferentialIKControllerCfg(command_type=command_type, use_relative_mode=False, ik_method="pinv")
-    right_ik_controller = DifferentialIKController(right_ik_cfg, num_envs=env.scene.num_envs, device=env.sim.device)
+    right_ik_controller = DifferentialIKController(right_ik_cfg, num_envs=env.unwrapped.scene.num_envs, device=env.unwrapped.sim.device)
 
     # Create buffers to store actions
-    left_ik_commands_world = torch.zeros(env.scene.num_envs, left_ik_controller.action_dim, device=env.robot.device)
-    left_ik_commands_robot = torch.zeros(env.scene.num_envs, left_ik_controller.action_dim, device=env.robot.device)
-    right_ik_commands_world = torch.zeros(env.scene.num_envs, right_ik_controller.action_dim, device=env.robot.device)
-    right_ik_commands_robot = torch.zeros(env.scene.num_envs, right_ik_controller.action_dim, device=env.robot.device)
-    action = torch.zeros((env.scene.num_envs, env.num_actions), device=env.robot.device)
+    left_ik_commands_world = torch.zeros(env.unwrapped.scene.num_envs, left_ik_controller.action_dim, device=env.unwrapped.robot.device)
+    left_ik_commands_robot = torch.zeros(env.unwrapped.scene.num_envs, left_ik_controller.action_dim, device=env.unwrapped.robot.device)
+    right_ik_commands_world = torch.zeros(env.unwrapped.scene.num_envs, right_ik_controller.action_dim, device=env.unwrapped.robot.device)
+    right_ik_commands_robot = torch.zeros(env.unwrapped.scene.num_envs, right_ik_controller.action_dim, device=env.unwrapped.robot.device)
+    action = torch.zeros((env.unwrapped.scene.num_envs, env.unwrapped.num_actions), device=env.unwrapped.robot.device)
 
     save_path = os.path.join(
       task_args.video_saving_path,
@@ -212,7 +215,7 @@ def main():
         if True:
             # reset
           curr_random_idx += 1
-          env.cfg.randomize_idx = randomize_idxes[curr_random_idx]
+          env.unwrapped.cfg.randomize_idx = randomize_idxes[curr_random_idx]
           env_results = env.reset()
           left_ik_controller.reset()
           right_ik_controller.reset()
