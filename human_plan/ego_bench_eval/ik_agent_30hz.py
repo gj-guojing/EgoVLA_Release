@@ -19,6 +19,7 @@ seed_map = {
     "Humanoid-Pour-Balls-v0": 0,
     "Humanoid-Sort-Cans-v0": 1,
     "Humanoid-Insert-Cans-v0": 2,
+    "Humanoid-Custom-Insert-Cans-v0": 2,
     "Humanoid-Unload-Cans-v0": 3,
     "Humanoid-Insert-And-Unload-Cans-v0": 4,
     "Humanoid-Push-Box-v0": 5,
