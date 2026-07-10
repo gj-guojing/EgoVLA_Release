@@ -35,6 +35,7 @@ TASK_MAX_HORIZON = {
 
   "Humanoid-Sort-Cans-v0": 900,
   "Humanoid-Insert-Cans-v0": 500,
+  "Humanoid-Custom-Insert-Cans-v0": 500,
   "Humanoid-Unload-Cans-v0": 500,
 
   "Humanoid-Insert-And-Unload-Cans-v0": 900,
