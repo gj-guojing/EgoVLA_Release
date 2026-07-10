@@ -156,6 +156,8 @@ def main():
 
     task_name = task_args.task[9:-3]
     load_name = task_name
+    if load_name == "Custom-Insert-Cans":
+        load_name = "Insert-Cans"
 
     # Collect Initial Hand and EE poses from data -> Only set the arm and hand for start
     from human_plan.ego_bench_eval.utils import TASK_INIT_EPISODE
