@@ -96,6 +96,18 @@ TASK_INIT_EPISODE = {
         ("episode_66.hdf5", 0.008172),
         ("episode_24.hdf5", 0.008201),
     ],
+    "Custom-Insert-Cans": [
+        ("episode_56.hdf5", 0.006791),
+        ("episode_62.hdf5", 0.007331),
+        ("episode_68.hdf5", 0.007532),
+        ("episode_51.hdf5", 0.007645),
+        ("episode_57.hdf5", 0.007861),
+        ("episode_60.hdf5", 0.007894),
+        ("episode_67.hdf5", 0.007988),
+        ("episode_64.hdf5", 0.008021),
+        ("episode_66.hdf5", 0.008172),
+        ("episode_24.hdf5", 0.008201),
+    ],
     "Open-Drawer": [
         ("episode_35.hdf5", 0.008118),
         ("episode_0.hdf5", 0.010806),
