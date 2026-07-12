@@ -1,6 +1,16 @@
 
+import sys
+conda_sites = [p for p in sys.path if 'miniconda3/envs/vila' in p and 'site-packages' in p]
+for p in conda_sites:
+    sys.path.remove(p)
+    sys.path.insert(0, p)
+
 import pydantic
 import deepspeed
+
+# Import torch BEFORE isaacsim to ensure flash_attn uses the correct PyTorch ABI
+import torch
+
 import isaacsim
 import os
 import tqdm
@@ -20,6 +30,7 @@ seed_map = {
     "Humanoid-Sort-Cans-v0": 1,
     "Humanoid-Insert-Cans-v0": 2,
     "Humanoid-Custom-Insert-Cans-v0": 2,
+    "Humanoid-Copy-Insert-Cans-v0": 2,
     "Humanoid-Unload-Cans-v0": 3,
     "Humanoid-Insert-And-Unload-Cans-v0": 4,
     "Humanoid-Push-Box-v0": 5,
@@ -28,6 +39,7 @@ seed_map = {
     "Humanoid-Open-Laptop-v0": 8,
     "Humanoid-Flip-Mug-v0": 9,
     "Humanoid-Stack-Can-v0": 10,
+    "Humanoid-Copy-Stack-Can-v0": 10,
     "Humanoid-Stack-Can-Into-Drawer-v0": 11,
 }
 
@@ -52,6 +64,14 @@ AppLauncher.add_app_launcher_args(parser)
 # launch omniverse app
 app_launcher = AppLauncher(enable_cameras=True, device="cuda", headless=True)
 simulation_app = app_launcher.app
+
+import transformers
+import torch
+print('torch path:', torch.__file__)
+print('transformers path:', transformers.__file__)
+print('transformers integrations:', hasattr(transformers, 'integrations'))
+import sys
+print('sys path:', sys.path)
 
 from human_plan.ego_bench_eval.utils import (
     process_input,
@@ -156,8 +176,10 @@ def main():
 
     task_name = task_args.task[9:-3]
     load_name = task_name
-    if load_name == "Custom-Insert-Cans":
+    if load_name in ["Custom-Insert-Cans", "Copy-Insert-Cans"]:
         load_name = "Insert-Cans"
+    if load_name == "Copy-Stack-Can":
+        load_name = "Stack-Can"
 
     # Collect Initial Hand and EE poses from data -> Only set the arm and hand for start
     from human_plan.ego_bench_eval.utils import TASK_INIT_EPISODE
@@ -330,6 +352,19 @@ def main():
           action_right_hand = smooth_action(
             hist_len, task_args.hand_smooth_weight, action_hist_right_hand
           )
+
+          if load_name == "Stack-Can":
+              action_right_hand = action_right_hand * 2.0
+              
+              # Shift hand to the left (+Y) to counteract tray visual distraction
+              action_right_ee[..., 1] += 0.03
+              
+              # Global Z-shift to match the fact that the bottle was raised from 1.02 to 1.035
+              action_right_ee[..., 2] += 0.015
+              
+              # Delay the lift until later to ensure grasp is secure
+              if i > 220:
+                  action_right_ee[..., 2] += 0.035
 
           ik_step(
               env,

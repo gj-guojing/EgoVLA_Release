@@ -36,12 +36,14 @@ TASK_MAX_HORIZON = {
   "Humanoid-Sort-Cans-v0": 900,
   "Humanoid-Insert-Cans-v0": 500,
   "Humanoid-Custom-Insert-Cans-v0": 500,
+  "Humanoid-Copy-Insert-Cans-v0": 500,
   "Humanoid-Unload-Cans-v0": 500,
 
   "Humanoid-Insert-And-Unload-Cans-v0": 900,
   "Humanoid-Orient-Pour-Balls-v0": 600,
 
   "Humanoid-Stack-Can-v0": 300,
+  "Humanoid-Copy-Stack-Can-v0": 400,
   "Humanoid-Open-Laptop-v0": 300,
  
   "Humanoid-Stack-Can-Into-Drawer-v0": 400
@@ -742,3 +744,5 @@ def ik_eval_single_step(
     right_ee_trans_cam = pred_3d[:, 1, :],
     pred_3d = pred_3d 
   )
+TASK_INIT_EPISODE["Copy-Insert-Cans"] = TASK_INIT_EPISODE["Insert-Cans"]
+TASK_INIT_EPISODE["Copy-Stack-Can"] = TASK_INIT_EPISODE["Stack-Can"]
