@@ -354,17 +354,20 @@ def main():
           )
 
           if load_name == "Stack-Can":
-              action_right_hand = action_right_hand * 2.0
+              action_right_hand = action_right_hand * 2.5
               
-              # Shift hand to the left (+Y) to counteract tray visual distraction
-              action_right_ee[..., 1] += 0.03
+              # Shift hand forward (+X) to reach deeper and wrap around the bottle
+              action_right_ee[..., 0] += 0.000
+              
+              # Shift hand to the left (+Y) to counteract tray visual distraction (reduced to +0.015 to center it)
+              action_right_ee[..., 1] += 0.015
               
               # Global Z-shift to match the fact that the bottle was raised from 1.02 to 1.035
-              action_right_ee[..., 2] += 0.015
+              action_right_ee[..., 2] += 0.008
               
               # Delay the lift until later to ensure grasp is secure
               if i > 220:
-                  action_right_ee[..., 2] += 0.035
+                  action_right_ee[..., 2] += 0.042
 
           ik_step(
               env,
