@@ -357,10 +357,10 @@ def main():
               action_right_hand = action_right_hand * 2.5
               
               # Shift hand forward (+X) to reach deeper and wrap around the bottle
-              action_right_ee[..., 0] += 0.000
+              action_right_ee[..., 0] += 0.01
               
               # Shift hand to the left (+Y) to counteract tray visual distraction (reduced to +0.015 to center it)
-              action_right_ee[..., 1] += 0.015
+              action_right_ee[..., 1] += 0.025
               
               # Global Z-shift to match the fact that the bottle was raised from 1.02 to 1.035
               action_right_ee[..., 2] += 0.008
