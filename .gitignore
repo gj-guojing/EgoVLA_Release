@@ -174,3 +174,7 @@ checkpoints
 video_output/
 all_skills_video_output/
 playground_clean_eval/
+data/
+mano_v1_2/
+*.whl
+*.mp4
