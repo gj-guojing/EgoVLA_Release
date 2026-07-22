@@ -74,7 +74,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2v3_train",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=1
     )
@@ -86,7 +86,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2v3_val",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=20
     )
@@ -98,7 +98,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2top10_train",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=1
     )
@@ -110,7 +110,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2top10_val",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=20
     )
@@ -122,7 +122,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2_rot_train",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=1
     )
@@ -134,7 +134,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2_mano_optim_train",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=1
     )
@@ -146,7 +146,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2_mano_optim_train",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=5
     )
@@ -158,7 +158,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2_rot_val",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=20
     )
@@ -170,7 +170,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2_mano_optim_val",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=20
     )
@@ -182,7 +182,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2_mano_optim_val",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=20
     )
@@ -194,7 +194,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_frameskip2sampleskip1_full_train_incremental",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=1
     )
@@ -206,7 +206,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered_skip2_rot_val",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=100
     )
@@ -501,7 +501,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered30Hz_train",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=5
     )
@@ -513,7 +513,7 @@ def register_datasets_mixtures():
         image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
         stats_path=f"{DATA_ROOT}/ha_dataset/stats",
         data_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_hands_filtered30Hz_val",
-        image_path=f"{DATA_ROOT}/ha_dataset/HoloAssist_HF_images_v2",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
         description="HoloAssist Full Dataset in HF",
         data_skip=100
     )
@@ -592,3 +592,15 @@ def register_datasets_mixtures():
         data_skip=20
     )
     add_dataset(taco_eval_abs_30hz_sub20)
+
+    egodex_overfit_dataset = Dataset(
+        dataset_name="egodex_overfit",
+        dataset_type="holoassist_hf_abs_hand",
+        image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
+        stats_path=f"{DATA_ROOT}/ha_dataset/stats",
+        data_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
+        image_path=f"{DATA_ROOT}/ha_dataset/egodex_overfit_hf",
+        description="EgoDex Overfit Dataset",
+        data_skip=1
+    )
+    add_dataset(egodex_overfit_dataset)

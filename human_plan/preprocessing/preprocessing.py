@@ -250,15 +250,15 @@ def preprocess_vla(
     return dict(
         input_ids=input_ids,
         labels=targets,
-        raw_action_label=raw_label,
-        raw_action_mask=label_mask,
-        proprio_input=raw_input,
+        raw_action_label=raw_label.float() if hasattr(raw_label, "float") else raw_label,
+        raw_action_mask=label_mask.float() if hasattr(label_mask, "float") else label_mask,
+        proprio_input=raw_input.float() if hasattr(raw_input, "float") else raw_input,
     )
   else:
     return dict(
         input_ids=input_ids,
         labels=targets,
-        proprio_input=raw_input,
+        proprio_input=raw_input.float() if hasattr(raw_input, "float") else raw_input,
     )
 
 def preprocess_vla_qa(

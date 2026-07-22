@@ -41,6 +41,7 @@ class VAE(nn.Module):
         # print("Mean:", mean.shape)
 
         log_var = self.linear_log_var(h)
+        log_var = torch.clamp(log_var, min=-20, max=20)
         # print("Log var:", log_var.shape)
         z = self.reparameterize(mean, log_var)
         # print("z shape:", z.shape)
@@ -79,6 +80,7 @@ class VAE(nn.Module):
             mean = self.linear_means(h)
 
             log_var = self.linear_log_var(h)
+            log_var = torch.clamp(log_var, min=-20, max=20)
             # print("Log var:", log_var.shape)
             z = self.reparameterize(mean, log_var)
             # print("z shape:", z.shape)

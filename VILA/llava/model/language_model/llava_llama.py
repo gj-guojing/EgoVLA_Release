@@ -258,6 +258,10 @@ class LlavaLlamaModel(LlavaMetaModel, LlavaMetaForCausalLM, PreTrainedModel):
             **kwargs,
         )
 
+        if getattr(outputs, 'loss', None) is not None and torch.isnan(outputs.loss):
+            outputs.loss = (torch.nan_to_num(outputs.logits) * 0.0).sum()
+
+
         if self.training and getattr(self.config, "time_token_ids", []):
             outputs.loss = soft_cross_entropy(
                 outputs.logits,
@@ -367,7 +371,7 @@ class LlavaLlamaModel(LlavaMetaModel, LlavaMetaForCausalLM, PreTrainedModel):
               ee_2d_l2_loss_single = ee_2d_l2_loss_single.reshape(-1, 2, self.config.action_output_ee_2d_dim // 2)
               raw_label_mask_2d_single = raw_label_mask_2d_single.reshape(-1, 2, self.config.action_output_ee_2d_dim // 2)
             raw_label_mask_2d_single = raw_label_mask_2d_single[..., 0]
-            ee_2d_l2_loss_single = ee_2d_l2_loss_single.sum(-1)[raw_label_mask_2d_single].mean()
+            ee_2d_l2_loss_single = ee_2d_l2_loss_single.sum(-1)[raw_label_mask_2d_single.bool()].mean() if raw_label_mask_2d_single.any() else (torch.nan_to_num(ee_2d_l2_loss_single) * 0.0).sum()
 
           ###### EE 3D & Hand DOF
           ee_3d_label = raw_label[
@@ -441,10 +445,10 @@ class LlavaLlamaModel(LlavaMetaModel, LlavaMetaForCausalLM, PreTrainedModel):
 
 
           raw_label_mask_3d_single = raw_label_mask_3d_single[..., 0]
-          ee_l2_loss_single = ee_l2_loss_single.sum(-1)[raw_label_mask_3d_single].mean()
+          ee_l2_loss_single = ee_l2_loss_single.sum(-1)[raw_label_mask_3d_single.bool()].mean() if raw_label_mask_3d_single.any() else (torch.nan_to_num(ee_l2_loss_single) * 0.0).sum()
 
           raw_label_mask_hand_single = torch.any(raw_label_mask_hand_single, dim=-1)
-          hand_l2_loss_single = hand_l2_loss_single.sum(-1)[raw_label_mask_hand_single].mean()
+          hand_l2_loss_single = hand_l2_loss_single.sum(-1)[raw_label_mask_hand_single.bool()].mean() if raw_label_mask_hand_single.any() else (torch.nan_to_num(hand_l2_loss_single) * 0.0).sum()
 
           ##### EE Rot
           # if self.config.action_output_ee_rot_dim > 0:
@@ -470,7 +474,7 @@ class LlavaLlamaModel(LlavaMetaModel, LlavaMetaForCausalLM, PreTrainedModel):
 
             raw_label_mask_rot_single = raw_label_mask_rot_single[..., 0]
 
-            ee_rot_loss_single = ee_rot_loss_single[raw_label_mask_rot_single].mean()
+            ee_rot_loss_single = ee_rot_loss_single[raw_label_mask_rot_single.bool()].mean() if raw_label_mask_rot_single.any() else (torch.nan_to_num(ee_rot_loss_single) * 0.0).sum()
           elif self.config.ee_rot_representation == "rotvec":
             assert False
             q_pred = prediction[..., -self.config.action_output_ee_rot_dim:]
@@ -489,7 +493,7 @@ class LlavaLlamaModel(LlavaMetaModel, LlavaMetaForCausalLM, PreTrainedModel):
               ee_rot_loss_single = ee_rot_loss_single.reshape(-1, 2)
 
             raw_label_mask_rot_single = raw_label_mask_rot_single[..., 0]
-            ee_rot_loss_single = ee_rot_loss_single[raw_label_mask_rot_single].mean()
+            ee_rot_loss_single = ee_rot_loss_single[raw_label_mask_rot_single.bool()].mean() if raw_label_mask_rot_single.any() else (torch.nan_to_num(ee_rot_loss_single) * 0.0).sum()
 
             ee_rot_loss_list.append(ee_rot_loss_single)
           elif self.config.ee_rot_representation == "rot6d":
@@ -515,7 +519,7 @@ class LlavaLlamaModel(LlavaMetaModel, LlavaMetaForCausalLM, PreTrainedModel):
               ee_rot_loss_single = (
                 ee_rot_loss_single * ee_movement_masks.unsqueeze(-1)
               )
-            ee_rot_loss_single = ee_rot_loss_single[raw_label_mask_rot_single].mean()
+            ee_rot_loss_single = ee_rot_loss_single[raw_label_mask_rot_single.bool()].mean() if raw_label_mask_rot_single.any() else (torch.nan_to_num(ee_rot_loss_single) * 0.0).sum()
           else:
             raise f"rot representation {self.config.ee_rot_representation} is not supported"
 
@@ -580,26 +584,26 @@ class LlavaLlamaModel(LlavaMetaModel, LlavaMetaForCausalLM, PreTrainedModel):
                   prediction_kp
               ) ** 2
             hand_kp_loss_single = hand_kp_loss_single.sum(-1).sum(-1)
-            hand_kp_loss_single = hand_kp_loss_single[raw_label_mask_3d_single].mean()
+            hand_kp_loss_single = hand_kp_loss_single[raw_label_mask_3d_single.bool()].mean() if raw_label_mask_3d_single.any() else (torch.nan_to_num(hand_kp_loss_single) * 0.0).sum()
 
 
           if self.config.action_output_ee_dim is not None:
-            ee_l2_loss = ee_l2_loss_single[torch.isfinite(ee_l2_loss_single)].mean()
+            ee_l2_loss = ee_l2_loss_single[torch.isfinite(ee_l2_loss_single)].mean() if torch.isfinite(ee_l2_loss_single).any() else (torch.nan_to_num(ee_l2_loss_single) * 0.0).sum()
             hand_l2_loss = hand_l2_loss_single[torch.isfinite(hand_l2_loss_single)]
-            hand_l2_loss = hand_l2_loss[..., :self.config.hand_loss_dim].mean()
+            hand_l2_loss = hand_l2_loss[..., :self.config.hand_loss_dim].mean() if hand_l2_loss[..., :self.config.hand_loss_dim].numel() > 0 else (torch.nan_to_num(hand_l2_loss) * 0.0).sum()
 
             if self.config.action_output_ee_2d_dim > 0:
-              ee_2d_l2_loss = ee_2d_l2_loss_single[torch.isfinite(ee_2d_l2_loss_single)].mean()
+              ee_2d_l2_loss = ee_2d_l2_loss_single[torch.isfinite(ee_2d_l2_loss_single)].mean() if torch.isfinite(ee_2d_l2_loss_single).any() else (torch.nan_to_num(ee_2d_l2_loss_single) * 0.0).sum()
             else:
               ee_2d_l2_loss = torch.Tensor([0]).mean().to(ee_l2_loss.device).to(ee_l2_loss.dtype)
 
             if self.config.action_output_ee_rot_dim > 0:
-              ee_rot_loss = ee_rot_loss_single[torch.isfinite(ee_rot_loss_single)].mean()
+              ee_rot_loss = ee_rot_loss_single[torch.isfinite(ee_rot_loss_single)].mean() if torch.isfinite(ee_rot_loss_single).any() else (torch.nan_to_num(ee_rot_loss_single) * 0.0).sum()
             else:
               ee_rot_loss = torch.Tensor([0]).mean().to(ee_l2_loss.device).to(ee_l2_loss.dtype)
 
             if self.config.hand_kp_loss_coeff > 0:
-              hand_kp_loss = hand_kp_loss_single[torch.isfinite(hand_kp_loss_single)].mean()
+              hand_kp_loss = hand_kp_loss_single[torch.isfinite(hand_kp_loss_single)].mean() if torch.isfinite(hand_kp_loss_single).any() else (torch.nan_to_num(hand_kp_loss_single) * 0.0).sum()
             else:
               hand_kp_loss = torch.Tensor([0]).mean().to(ee_l2_loss.device).to(ee_l2_loss.dtype)
             l2_loss = self.config.ee_loss_coeff * ee_l2_loss + \
@@ -609,7 +613,7 @@ class LlavaLlamaModel(LlavaMetaModel, LlavaMetaForCausalLM, PreTrainedModel):
               self.config.hand_kp_loss_coeff * hand_kp_loss
           else:
             l2_loss = torch.stack(l2_loss_list)
-            l2_loss = l2_loss[torch.isfinite(l2_loss)].mean()
+            l2_loss = l2_loss[torch.isfinite(l2_loss)].mean() if torch.isfinite(l2_loss).any() else (torch.nan_to_num(l2_loss) * 0.0).sum()
             ee_l2_loss = None
             hand_l2_loss = None
             ee_2d_l2_loss = None
@@ -620,7 +624,7 @@ class LlavaLlamaModel(LlavaMetaModel, LlavaMetaForCausalLM, PreTrainedModel):
           # if not inference:
           if "KLD" in action_output:
             # KL_loss = torch.stack(KLD_loss_list)
-            KL_loss = KLD[torch.isfinite(KLD)].mean()
+            KL_loss = KLD[torch.isfinite(KLD)].mean() if torch.isfinite(KLD).any() else (torch.nan_to_num(KLD) * 0.0).sum()
             KL_loss = self.config.kl_weight * KL_loss
             loss = loss + KL_loss
 

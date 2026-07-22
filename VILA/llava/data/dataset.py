@@ -2708,7 +2708,7 @@ class LazyVLAHFAbsDataset(Dataset):
     # print("Proprio Input Shape:", proprio_input.shape)
     data_dict = preprocess_vla(
       language_instruction,
-      proprio_input,
+      proprio_input.float(),
       hand_labels,
       hand_label_masks,
       self.action_tokenizer,
@@ -2725,20 +2725,20 @@ class LazyVLAHFAbsDataset(Dataset):
       raw_language_label=current_language_label
     )
     raw_proprio_inputs = {
-      "proprio_input_2d": ee_2d_inputs.reshape(-1, 4),
-      "proprio_input_3d": ee_3d_inputs.reshape(-1, 6),
-      "proprio_input_rot": ee_rot_inputs.reshape(-1, 6),
-      "proprio_input_handdof": hand_dof_inputs.reshape(-1, 30),
-      "proprio_input_hand_finger_tip": hand_finger_tip_3d_inputs.reshape(-1, 5 * 3 * 2),
+      "proprio_input_2d": ee_2d_inputs.reshape(-1, 4).float(),
+      "proprio_input_3d": ee_3d_inputs.reshape(-1, 6).float(),
+      "proprio_input_rot": ee_rot_inputs.reshape(-1, 6).float(),
+      "proprio_input_handdof": hand_dof_inputs.reshape(-1, 30).float(),
+      "proprio_input_hand_finger_tip": hand_finger_tip_3d_inputs.reshape(-1, 5 * 3 * 2).float(),
     }
     data_dict.update(raw_proprio_inputs)
 
     data_dict["image"] = image
-    data_dict["ee_2d_inputs"] = ee_2d_inputs
-    data_dict["ee_3d_inputs"] = ee_3d_inputs
-    data_dict["ee_rot_inputs"] = ee_rot_inputs
-    data_dict["dof_hand_inputs"] = dof_hand_labels
-    data_dict["handkp_3d_inputs"] = handkp_3d_inputs
+    data_dict["ee_2d_inputs"] = ee_2d_inputs.float()
+    data_dict["ee_3d_inputs"] = ee_3d_inputs.float()
+    data_dict["ee_rot_inputs"] = ee_rot_inputs.float()
+    data_dict["dof_hand_inputs"] = dof_hand_labels.float()
+    data_dict["handkp_3d_inputs"] = handkp_3d_inputs.float()
 
     # for 2d
     data_dict["raw_width"] = sample["raw_width"]
@@ -2823,7 +2823,7 @@ class LazyVLAHoloAssistHFAbsDataset(LazyVLAHFAbsDataset):
     ) * torch.tensor(
         sample["current_" + hand + "_pose/track_state"].reshape(-1, 26)
     ) * torch.tensor(
-        sample["current_" + hand + "_inframe_mask"].reshape(-1, 26)
+        sample.get("current_" + hand + "_inframe_mask", np.ones(sample["current_" + hand + "_pose/valid_state"].shape)).reshape(-1, 26)
     )
     valid_mask = valid_mask[:, 1:2]
 
@@ -2832,9 +2832,12 @@ class LazyVLAHoloAssistHFAbsDataset(LazyVLAHFAbsDataset):
     ).reshape(-1, 26, 3)
 
     # Usse Future to pretend current for now.
-    single_ee_2d = torch.tensor(sample[
-        "future_trans_" + hand + "_2d"
-    ].reshape(-1, 26, 2)[0]).reshape(1, 26, 2)[:, 1, :]
+    if "future_trans_" + hand + "_2d" in sample:
+        single_ee_2d = torch.tensor(sample[
+            "future_trans_" + hand + "_2d"
+        ].reshape(-1, 26, 2)[0]).reshape(1, 26, 2)[:, 1, :]
+    else:
+        single_ee_2d = torch.zeros(1, 2)
 
     single_ee_3d = single_handkp_3d[:, 1, :] - hand_pelvis
     single_handkp_3d = single_handkp_3d - hand_pelvis
@@ -2880,7 +2883,7 @@ class LazyVLAHoloAssistHFAbsDataset(LazyVLAHFAbsDataset):
   ) -> Sequence[torch.Tensor]:
     
     hand = hand + "_hand"
-    max_len = sample["future_" + hand + "_pose/transformed_hand_trans_cam_frame"].reshape(-1, 3).shape[0]
+    max_len = torch.tensor(sample["future_" + hand + "_pose/transformed_hand_trans_cam_frame"]).reshape(-1, 26, 3).shape[0]
 
     if hand == "left":
       hand_pelvis = self.left_pelvis
@@ -2899,7 +2902,7 @@ class LazyVLAHoloAssistHFAbsDataset(LazyVLAHFAbsDataset):
     ).unsqueeze(-1) * torch.tensor(
         sample["future_" + hand + "_pose/track_state"].reshape(-1, 26)[target_idx]
     ).unsqueeze(-1) * torch.tensor(
-        sample["future_" + hand + "_inframe_mask"].reshape(-1, 26)[target_idx]
+        sample.get("future_" + hand + "_inframe_mask", np.ones(sample["future_" + hand + "_pose/valid_state"].shape)).reshape(-1, 26)[target_idx]
     ).unsqueeze(-1)
     valid_mask = valid_mask.reshape(1, 26)
     valid_mask = valid_mask[:, 1:2]
@@ -2942,9 +2945,12 @@ class LazyVLAHoloAssistHFAbsDataset(LazyVLAHFAbsDataset):
 
     # normalized_single_hand_label_trans_3d = normalized_single_hand_label_trans_3d[:, 1, :]
 
-    single_ee_2d_label = torch.tensor(sample[
-        "future_trans_" + hand + "_2d"
-    ].reshape(-1, 26, 2)[target_idx]).reshape(1, 26, 2)[:, 1, :]
+    if "future_trans_" + hand + "_2d" in sample:
+        single_ee_2d_label = torch.tensor(sample[
+            "future_trans_" + hand + "_2d"
+        ].reshape(-1, 26, 2)[target_idx]).reshape(1, 26, 2)[:, 1, :]
+    else:
+        single_ee_2d_label = torch.zeros(1, 2)
 
     future_rot = sample[
         "future_" + hand + "_pose/transformed_hand_pose_cam_frame"
@@ -2971,14 +2977,14 @@ class LazyVLAHoloAssistHFAbsDataset(LazyVLAHFAbsDataset):
   def get_current_language_label(self, sample):
     current_language_label = sample['language_label']
     if self.data_args.use_short_language_label:
-      if len(sample['language_label_short']) == 0:
+      if len(sample.get('language_label_short', '')) == 0:
         current_language_label = "manipulate the object"
       else:
         current_language_label = sample['language_label_short']
     elif self.data_args.use_empty_language_label:
-      current_language_label = sample['language_label_empty']
+      current_language_label = sample.get('language_label_empty', '')
     elif self.data_args.use_verb_only_short_language_label:
-      if len(sample['language_label_verb']) == 0:
+      if len(sample.get('language_label_verb', '')) == 0:
         current_language_label = "manipulate the object"
       else:
         current_language_label = sample['language_label_verb'] + " the object"

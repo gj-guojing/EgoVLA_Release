@@ -14,6 +14,14 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 
+import faulthandler
+faulthandler.enable()
+import torch
+#torch.autograd.set_detect_anomaly(True)
+torch.backends.cuda.enable_flash_sdp(False)
+torch.backends.cuda.enable_mem_efficient_sdp(False)
+torch.backends.cuda.enable_math_sdp(True)
+
 import copy
 import logging
 import os
@@ -29,6 +37,7 @@ from transformers.modeling_utils import unwrap_model
 
 import llava.data.dataset as dataset
 import llava.data.datasets_mixture as datasets_mixture
+#torch.autograd.set_detect_anomaly(True)
 from llava import conversation as conversation_lib
 from llava.constants import (
     DEFAULT_IM_END_TOKEN,
@@ -168,7 +177,7 @@ def train():
     prepare_config_for_training(config, model_args, training_args, data_args)
     model = model_cls(
         config=config,
-        attn_implementation="flash_attention_2",
+        attn_implementation="eager",
         model_max_length=training_args.model_max_length,
         cache_dir=training_args.cache_dir,
         **bnb_model_from_pretrained_args,
