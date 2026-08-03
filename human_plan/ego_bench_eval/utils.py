@@ -255,7 +255,7 @@ def process_proprio_input(
     right_ee_pose_cam_frame, is_right=True
   )
   mano_kps3d_left = obtain_mano_pose_otv_inspire_single_step(
-    left_ee_pose_cam_frame, is_right=True
+    left_ee_pose_cam_frame, is_right=False
   )
 
   right_mano_ee_2d = project_points(
@@ -446,7 +446,6 @@ def ee_pose_from_mano_pose(
   mano_rot_mat = mano_rot_R.as_matrix()
   ee_rot = mano_rot_mat @ np.linalg.inv(retarget_axis_transformation.cpu().numpy())
   global_trans = mano_trans + pelvis.cpu().numpy()
-
 
   transformation = np.zeros((mano_rot.shape[0], 4, 4))
   transformation[:, -1, -1] = 1
