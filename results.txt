@@ -1,0 +1,4 @@
+Task: Copy-Stack-Can, Room Idx: 2, Table Idx: 2, Episode Label: episode_55.hdf5, Trial Label: 0, Result: False 
+success: 0.0 place_success: 0.0 
+Task: Copy-Stack-Can, Room Idx: 2, Table Idx: 2, Episode Label: episode_55.hdf5, Trial Label: 0, Result: False 
+success: 0.0 place_success: 0.0 

@@ -116,7 +116,7 @@ def update_dict(src_dict, tgt_dict, prefix):
     for key in tgt_dict.keys():
         src_dict[prefix + "/" + key] = tgt_dict[key]
 
-def process_egodex_episode(hdf5_file, mp4_file, future_len=15, frame_skip=1, image_w=898, image_h=256):
+def process_egodex_episode(hdf5_file, mp4_file, future_len=15, frame_skip=1, image_h=256):
     # Load Video
     cap = cv2.VideoCapture(mp4_file)
     video_fps = cap.get(cv2.CAP_PROP_FPS)
@@ -159,11 +159,11 @@ def process_egodex_episode(hdf5_file, mp4_file, future_len=15, frame_skip=1, ima
     
     # Run MANO optimization (batch over all frames!)
     print(f"Optimizing MANO for left hand ({full_len} frames)...")
-    mano_kps3d_left = obtain_mano_parameters_holoassist(mano_left, hand_infos["left_hand_pose"], is_right=False)
+    mano_kps3d_left = obtain_mano_parameters_holoassist(mano_left, hand_infos["left_hand_pose"], is_right=False, apply_axis_transform=False)
     hand_infos["left_hand_pose"]["mano_parameters"] = mano_kps3d_left["optimized_mano_parameters"]
     
     print(f"Optimizing MANO for right hand ({full_len} frames)...")
-    mano_kps3d_right = obtain_mano_parameters_holoassist(mano_right, hand_infos["right_hand_pose"], is_right=True)
+    mano_kps3d_right = obtain_mano_parameters_holoassist(mano_right, hand_infos["right_hand_pose"], is_right=True, apply_axis_transform=False)
     hand_infos["right_hand_pose"]["mano_parameters"] = mano_kps3d_right["optimized_mano_parameters"]
     
     seq_data = []
@@ -178,13 +178,26 @@ def process_egodex_episode(hdf5_file, mp4_file, future_len=15, frame_skip=1, ima
         if frame_count + future_len > full_len:
             break
             
+        raw_w = cap.get(cv2.CAP_PROP_FRAME_WIDTH)
+        raw_h = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        image_w = int(image_h * (raw_w / raw_h))
+        
+        scale_x = image_w / raw_w
+        scale_y = image_h / raw_h
+        
+        scaled_intrinsics = cam_intrinsics.copy()
+        scaled_intrinsics[0, 0] *= scale_x
+        scaled_intrinsics[1, 1] *= scale_y
+        scaled_intrinsics[0, 2] *= scale_x
+        scaled_intrinsics[1, 2] *= scale_y
+        
         frame = cv2.resize(frame, (image_w, image_h))
         
         current_data = {
             "seq_name": os.path.basename(hdf5_file),
-            "cam_intrinsics": cam_intrinsics,
-            "raw_width": cap.get(cv2.CAP_PROP_FRAME_WIDTH),
-            "raw_height": cap.get(cv2.CAP_PROP_FRAME_HEIGHT),
+            "cam_intrinsics": scaled_intrinsics,
+            "raw_width": raw_w,
+            "raw_height": raw_h,
             "frame_count": frame_count,
             "current_cam_pose": cam_pose[frame_count],
             

@@ -216,16 +216,18 @@ def main():
           f"room_{room_idx}",
           f"table_{table_idx}",
         )
+        seq_name = episode_idx[0]
         from pathlib import Path
         Path(seq_save_path).mkdir(exist_ok=True, parents=True)
+        video_seq_name = seq_name.split('.')[0]
         output_path = os.path.join(
           seq_save_path,
-          f"{task_name}_room_{room_idx}_table_{table_idx}_episode_{episode_idx}_{trial_idx}.mp4"
+          f"{task_name}_room_{room_idx}_table_{table_idx}_{video_seq_name}_{trial_idx}.mp4"
         )
         if task_args.save_frames:
           frames_output_path = os.path.join(
             seq_save_path,
-            f"{task_name}_room_{room_idx}_table_{table_idx}_episode_{episode_idx}_{trial_idx}"
+            f"{task_name}_room_{room_idx}_table_{table_idx}_{video_seq_name}_{trial_idx}"
           )
           Path(frames_output_path).mkdir(exist_ok=True, parents=True)
         fps = 15
@@ -277,6 +279,17 @@ def main():
             )
             env_results = env.step(action)
             rgb_obs = env_results[0]["fixed_rgb"][0].cpu().numpy()[:, :, :]
+            h, w = rgb_obs.shape[:2]
+            aspect_original = w / h
+            aspect_target = 384 / 384 # 1.0
+            if aspect_original > aspect_target:
+                new_w = int(h * aspect_target)
+                crop_x = (w - new_w) // 2
+                rgb_obs = rgb_obs[:, crop_x:crop_x+new_w]
+            else:
+                new_h = int(w / aspect_target)
+                crop_y = (h - new_h) // 2
+                rgb_obs = rgb_obs[crop_y:crop_y+new_h, :]
             rgb_obs = cv2.resize(rgb_obs, (384, 384))
         rgb_obs_hist.append(rgb_obs)
         count = padding
@@ -302,12 +315,26 @@ def main():
             input_hand_dof=data_args.input_hand_dof
           )
 
+          h, w = rgb_obs.shape[:2]
+          aspect_original = w / h
+          aspect_target = 384 / 384 # 1.0
+          if aspect_original > aspect_target:
+              new_w = int(h * aspect_target)
+              crop_x = (w - new_w) // 2
+              rgb_obs = rgb_obs[:, crop_x:crop_x+new_w]
+          else:
+              new_h = int(w / aspect_target)
+              crop_y = (h - new_h) // 2
+              rgb_obs = rgb_obs[crop_y:crop_y+new_h, :]
           rgb_obs = cv2.resize(rgb_obs, (384, 384))
           rgb_obs_hist.append(rgb_obs)
 
           raw_language_instruction = get_language_instruction(
               task_args.task
           )
+          print(f"========== DEBUG PROMPT ==========")
+          print(f"PROMPT: {raw_language_instruction}")
+          print(f"==================================")
 
           raw_data_dict = process_input(
               rgb_obs_hist, 
@@ -322,6 +349,9 @@ def main():
                 raw_data_dict,
                 model, tokenizer,
             )
+            print(f"========== STEP {i} DEBUG RAW MODEL OUTPUT ==========")
+            print(f"DEBUG pred_3d: {action_dict.get('pred_3d')}")
+            print(f"========================================================")
 
           from human_plan.ego_bench_eval.utils import smooth_action, repeat_action
           action_hist_right_ee.append(
@@ -353,21 +383,21 @@ def main():
             hist_len, task_args.hand_smooth_weight, action_hist_right_hand
           )
 
-          if load_name == "Stack-Can":
-              action_right_hand = action_right_hand * 2.5
-              
-              # Shift hand forward (+X) to reach deeper and wrap around the bottle
-              action_right_ee[..., 0] += 0.01
-              
-              # Shift hand to the left (+Y) to counteract tray visual distraction (reduced to +0.015 to center it)
-              action_right_ee[..., 1] += 0.025
-              
-              # Global Z-shift to match the fact that the bottle was raised from 1.02 to 1.035
-              action_right_ee[..., 2] += 0.008
-              
-              # Delay the lift until later to ensure grasp is secure
-              if i > 220:
-                  action_right_ee[..., 2] += 0.042
+          # if load_name == "Stack-Can":
+          #     action_right_hand = action_right_hand * 2.5
+          #     
+          #     # Shift hand forward (+X) to reach deeper and wrap around the bottle
+          #     action_right_ee[..., 0] += 0.01
+          #     
+          #     # Shift hand to the left (+Y) to counteract tray visual distraction (reduced to +0.015 to center it)
+          #     action_right_ee[..., 1] += 0.025
+          #     
+          #     # Global Z-shift to match the fact that the bottle was raised from 1.02 to 1.035
+          #     action_right_ee[..., 2] += 0.008
+          #     
+          #     # Delay the lift until later to ensure grasp is secure
+          #     if i > 220:
+          #         action_right_ee[..., 2] += 0.042
 
           ik_step(
               env,
@@ -402,6 +432,7 @@ def main():
             )
 
             pred_3d = action_dict["pred_3d"]
+            print("PRED_3D:", pred_3d)
             proj_2d = project_points(
               pred_3d, cam_intrinsics
             )

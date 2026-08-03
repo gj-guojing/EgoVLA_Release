@@ -55,6 +55,8 @@ LANGUAGE_MAPPING = {
   "Stack-Can-From-Drawer": "Put can on the saucer, and Close the drawer",
   "Stack-Can-Into-Drawer": "Open the drawer, and Put can on the saucer",
   "Open-Laptop": "open the laptop",
+  "Copy-Stack-Can": "Put the coke from the tray into the box.",
+  "Copy-Insert-Cans": "Put the coke from the tray into the box.",
 }
 
 LANGUAGE_MAPPING_CATEGORY = {
@@ -519,6 +521,19 @@ def parse_single_seq_image(
   for idx in range(0, sequence_len):
     frame = episode_data["images"]["main"][idx]
     # frame = episode_data["images"]["main"][idx][:, :640, :]
+    h, w = frame.shape[:2]
+    aspect_original = w / h
+    aspect_target = image_w / image_h
+    if aspect_original > aspect_target:
+        # original is wider, crop width
+        new_w = int(h * aspect_target)
+        crop_x = (w - new_w) // 2
+        frame = frame[:, crop_x:crop_x+new_w]
+    else:
+        # original is taller, crop height
+        new_h = int(w / aspect_target)
+        crop_y = (h - new_h) // 2
+        frame = frame[crop_y:crop_y+new_h, :]
     frame = cv2.resize(frame, (image_w, image_h))
     current_data = {
       "seq_name": f"{task_name}/{seq_name}",

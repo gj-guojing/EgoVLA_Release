@@ -89,33 +89,43 @@ def main():
         # Current Left Hand
         left_mano = np.array(row['current_left_hand_pose/mano_parameters']).astype(np.float32)
         left_trans = np.array(row['current_left_hand_pose/transformed_hand_trans_cam_frame']).astype(np.float32)
+        left_pose = np.array(row['current_left_hand_pose/transformed_hand_pose_cam_frame']).astype(np.float32)
         left_valid = np.array(row['current_left_hand_pose/valid_state'])
         
         # Current Right Hand
         right_mano = np.array(row['current_right_hand_pose/mano_parameters']).astype(np.float32)
         right_trans = np.array(row['current_right_hand_pose/transformed_hand_trans_cam_frame']).astype(np.float32)
+        right_pose = np.array(row['current_right_hand_pose/transformed_hand_pose_cam_frame']).astype(np.float32)
         right_valid = np.array(row['current_right_hand_pose/valid_state'])
         
         # Process Left
         if np.sum(left_valid) > 10:
             left_trans_26 = left_trans.reshape(26, 3)
             wrist_trans = left_trans_26[1] # Index 1 is the wrist
+            left_pose_26 = left_pose.reshape(26, 4, 4)
+            wrist_rot = left_pose_26[1, :3, :3]
             
             mano_params_t = torch.tensor(left_mano).unsqueeze(0).to(device)
-            left_kps3d = mano_forward_reverse(mano_left, mano_params_t, is_right=False)
-            left_kps3d = left_kps3d.detach().cpu().numpy() # [0] removed
-            left_kps3d = left_kps3d + wrist_trans.reshape(1, 3)
+            left_kps3d = mano_forward_reverse(mano_left, mano_params_t, is_right=False, apply_axis_transform=False)
+            left_kps3d = left_kps3d.detach().cpu().numpy().reshape(-1, 3)
+            
+            # Apply wrist rotation then translation
+            left_kps3d = (wrist_rot @ left_kps3d.T).T + wrist_trans.reshape(1, 3)
             img = project_hand_points(left_kps3d, img, (0, 0, 255), cam_intrinsics) 
             
         # Process Right
         if np.sum(right_valid) > 10:
             right_trans_26 = right_trans.reshape(26, 3)
             wrist_trans = right_trans_26[1]
+            right_pose_26 = right_pose.reshape(26, 4, 4)
+            wrist_rot = right_pose_26[1, :3, :3]
             
             mano_params_t = torch.tensor(right_mano).unsqueeze(0).to(device)
-            right_kps3d = mano_forward_reverse(mano_right, mano_params_t, is_right=True)
-            right_kps3d = right_kps3d.detach().cpu().numpy() # [0] removed
-            right_kps3d = right_kps3d + wrist_trans.reshape(1, 3)
+            right_kps3d = mano_forward_reverse(mano_right, mano_params_t, is_right=True, apply_axis_transform=False)
+            right_kps3d = right_kps3d.detach().cpu().numpy().reshape(-1, 3)
+            
+            # Apply wrist rotation then translation
+            right_kps3d = (wrist_rot @ right_kps3d.T).T + wrist_trans.reshape(1, 3)
             img = project_hand_points(right_kps3d, img, (0, 255, 0), cam_intrinsics) 
             
         out_path = os.path.join(out_dir, f"egodex_viz_frame_{idx}.jpg")

@@ -64,7 +64,7 @@ RIGHT_AXIS_TRANSFORMATION = torch.tensor([
 ]).float().to(device)
 
 # Function to compute joint positions from MANO parameters
-def mano_forward_reverse(mano_model, hand_joint_angles, is_right):
+def mano_forward_reverse(mano_model, hand_joint_angles, is_right, apply_axis_transform=True):
   batch_size = np.prod(hand_joint_angles.shape) // 15
   betas = torch.zeros(10, dtype=torch.float32).unsqueeze(0).to(device)
   mano_model.to(device)
@@ -109,22 +109,23 @@ def mano_forward_reverse(mano_model, hand_joint_angles, is_right):
   
   joints = joints[:, mano_joint_mapping]
   joints = joints.float()
-  if is_right:
-    joints = torch.einsum(
-      "ij, nkj -> nki",
-      RIGHT_AXIS_TRANSFORMATION,
-      joints
-    )
-  else:
-    joints = torch.einsum(
-      "ij, nkj -> nki",
-      LEFT_AXIS_TRANSFORMATION,
-      joints
-    )
+  if apply_axis_transform:
+    if is_right:
+      joints = torch.einsum(
+        "ij, nkj -> nki",
+        RIGHT_AXIS_TRANSFORMATION,
+        joints
+      )
+    else:
+      joints = torch.einsum(
+        "ij, nkj -> nki",
+        LEFT_AXIS_TRANSFORMATION,
+        joints
+      )
 
   return joints.squeeze()  # We only need the 21 main joints
 
-def obtain_mano_parameters_holoassist(mano_model, hand_info, is_right):
+def obtain_mano_parameters_holoassist(mano_model, hand_info, is_right, apply_axis_transform=True):
   # N, 21, 4, 4
   observed_joints = hand_info[
     "hand_pose"
@@ -155,9 +156,8 @@ def obtain_mano_parameters_holoassist(mano_model, hand_info, is_right):
   for epoch in range(500):  # Adjust the number of iterations as needed
       optimizer.zero_grad()
       # Forward pass: Predict joints using the current pose parameters
-      predicted_joints = mano_forward_reverse(mano_model, initial_pose, is_right)
-      # Compute the loss (L2 distance between observed and predicted joints)
-
+      predicted_joints = mano_forward_reverse(mano_model, initial_pose, is_right, apply_axis_transform=apply_axis_transform)
+      predicted_joints = predicted_joints - predicted_joints[:, 0:1]
       loss = torch.nn.functional.mse_loss(predicted_joints, observed_joints)
       # Backward pass: Compute gradients
       loss.backward()
