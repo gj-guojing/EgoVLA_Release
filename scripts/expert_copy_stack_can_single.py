@@ -115,49 +115,70 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
     left_ik_commands_world, left_ik_commands_robot, right_ik_commands_world, right_ik_commands_robot, action = buffers
 
     left_ee_idle = np.array([0.15, 0.22, 1.24, 0.7071, 0.0, 0.0, 0.7071], dtype=np.float32)
-    right_ee_home = np.array([0.20, -0.18, 1.24, 0.0, 0.7071, -0.7071, 0.0], dtype=np.float32)
-
-    hand_open = np.zeros(12, dtype=np.float32)
-    hand_grasp = np.array([0.46, 0.37, 0.17, 0.80, 0.82, 1.00, 0.96, -0.01, 0.28, 0.31, 0.41, 0.39], dtype=np.float32)
     left_hand_idle = np.array([0.22, 0.22, 0.27, 0.27, 0.45, 0.45, 0.38, 0.38, 0.20, 0.15, 0.25, 0.37], dtype=np.float32)
 
-    # 1. Warm-up settling steps
-    for _ in range(20):
+    # Official home stance
+    right_ee_home = np.array([0.125, -0.212, 1.224, -0.244, 0.667, -0.693, -0.123], dtype=np.float32)
+
+    # Hand postures:
+    # Home: natural resting posture
+    hand_home = np.array([0.24, 0.25, 0.73, 0.74, 0.32, 0.32, 0.77, 0.77, -0.06, 0.07, 0.13, 0.18], dtype=np.float32)
+    # Open: wide fingers to comfortably surround the cylinder
+    hand_open = np.array([0.17, 0.17, 0.15, 0.14, 0.44, 0.44, 0.28, 0.28, 0.52, 0.00, 0.00, 0.00], dtype=np.float32)
+    # Grasp: firm natural enclosure around cylinder
+    hand_grasp = np.array([1.35, 1.35, 1.35, 1.35, 1.35, 1.35, 1.35, 1.35, 1.25, 0.20, 0.50, 1.00], dtype=np.float32)
+    # Release: open slightly to let can rest in box
+    hand_release = np.array([0.23, 0.23, 0.22, 0.22, 0.46, 0.46, 0.35, 0.35, 0.20, 0.00, 0.00, 0.00], dtype=np.float32)
+
+    # 1. Warm-up settling steps (ensures RTX shaders/textures are fully compiled)
+    for _ in range(25):
         ik_step(
             env_unwrapped,
             left_ik_controller, right_ik_controller,
             left_ik_commands_world, right_ik_commands_world,
             left_ik_commands_robot, right_ik_commands_robot,
             left_ee_idle, right_ee_home,
-            left_hand_idle, hand_open,
+            left_hand_idle, hand_home,
             action
         )
-        env_results = env.step(action)
+        env.step(action)
 
-    can_pos = env_unwrapped.can.data.root_state_w[0, :3].cpu().numpy()
-    box_pos = env_unwrapped.plate.data.root_state_w[0, :3].cpu().numpy()
+    can_pos = env_unwrapped.can.data.root_state_w[0, :3].cpu().numpy().copy()
+    box_pos = env_unwrapped.plate.data.root_state_w[0, :3].cpu().numpy().copy()
 
-    grasp_quat = np.array([0.100, 0.697, -0.707, 0.070], dtype=np.float32)
-    relative_can_offset = np.array([0.020, 0.000, -0.015], dtype=np.float32)
+    # Quaternions
+    grasp_quat = np.array([0.0453, 0.6105, -0.7795, 0.1325], dtype=np.float32)
+    lift_quat  = np.array([0.0670, 0.7180, -0.6300, 0.2890], dtype=np.float32)
+    place_quat = np.array([0.1210, 0.7840, -0.4920, 0.3600], dtype=np.float32)
 
-    grasp_pos = np.array([can_pos[0] - relative_can_offset[0], can_pos[1] - relative_can_offset[1], can_pos[2] - relative_can_offset[2]], dtype=np.float32)
-    pregrasp_hover = np.array([grasp_pos[0] - 0.06, grasp_pos[1], grasp_pos[2] + 0.10], dtype=np.float32)
-    lift_pos = np.array([grasp_pos[0], grasp_pos[1], 1.28], dtype=np.float32)
-    box_hover_pos = np.array([box_pos[0] - relative_can_offset[0], box_pos[1] - relative_can_offset[1], 1.28], dtype=np.float32)
-    place_pos = np.array([box_pos[0] - relative_can_offset[0], box_pos[1] - relative_can_offset[1], box_pos[2] + 0.010], dtype=np.float32)
-    retract_lift_pos = np.array([place_pos[0], place_pos[1], 1.26], dtype=np.float32)
+    # Symmetrical grasp and transit waypoints:
+    # Hand palm centers directly around can: delta_X = 0.088m, delta_Z = 0.038m
+    relative_can_in_hand = np.array([0.088, 0.0, -0.038], dtype=np.float32)
+
+    pregrasp_hover = np.array([can_pos[0] - 0.150, can_pos[1], can_pos[2] + 0.160], dtype=np.float32)
+    grasp_ee_pos   = np.array([can_pos[0] - 0.088, can_pos[1], can_pos[2] + 0.038], dtype=np.float32)
+    lift_pos       = np.array([can_pos[0] - 0.115, can_pos[1], 1.280], dtype=np.float32)
+    box_hover_pos  = np.array([box_pos[0] - 0.115, box_pos[1], 1.280], dtype=np.float32)
+    place_pos      = np.array([box_pos[0] - 0.088, box_pos[1], box_pos[2] + 0.085], dtype=np.float32)
+    retract_lift   = np.array([place_pos[0], place_pos[1], 1.260], dtype=np.float32)
+
+    # Singularity-free collision-avoidance retraction waypoints
+    retract_via1   = np.array([0.286, -0.212, 1.229, 0.027, 0.747, -0.590, 0.306], dtype=np.float32)
+    retract_via2   = np.array([0.145, -0.214, 1.134, -0.200, 0.692, -0.627, -0.298], dtype=np.float32)
 
     T_APPROACH1 = 30
-    T_APPROACH2 = 30
-    T_GRASP     = 25
+    T_APPROACH2 = 25
+    T_GRASP     = 30
     T_LIFT      = 35
     T_TRANSIT   = 45
     T_LOWER     = 35
     T_RELEASE   = 25
     T_RETRACT1  = 20
-    T_RETRACT2  = 30
+    T_RETRACT2  = 25
+    T_RETRACT3  = 25
+    T_RETRACT4  = 20
 
-    total_steps = T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2
+    total_steps = T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2 + T_RETRACT3 + T_RETRACT4
 
     success_triggered = False
     can_attached = False
@@ -166,33 +187,35 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
         phase_name = ""
 
         if step < T_APPROACH1:
-            phase_name = "1. Hover Above Can"
+            phase_name = "1. Approach Hover"
             alpha = step / float(T_APPROACH1)
             ee_pos = interpolate(right_ee_home[:3], pregrasp_hover, alpha)
             ee_quat = quat_slerp(right_ee_home[3:7], grasp_quat, alpha)
-            hand_dof = hand_open.copy()
+            hand_dof = interpolate(hand_home, hand_open, alpha)
+            can_attached = False
 
         elif step < T_APPROACH1 + T_APPROACH2:
             phase_name = "2. Enclose Can"
             alpha = (step - T_APPROACH1) / float(T_APPROACH2)
-            ee_pos = interpolate(pregrasp_hover, grasp_pos, alpha)
+            ee_pos = interpolate(pregrasp_hover, grasp_ee_pos, alpha)
             ee_quat = grasp_quat.copy()
             hand_dof = hand_open.copy()
+            can_attached = False
 
         elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP:
             phase_name = "3. Grasping Can"
             alpha = (step - T_APPROACH1 - T_APPROACH2) / float(T_GRASP)
-            ee_pos = grasp_pos.copy()
+            ee_pos = grasp_ee_pos.copy()
             ee_quat = grasp_quat.copy()
             hand_dof = interpolate(hand_open, hand_grasp, alpha)
-            if alpha > 0.6:
+            if alpha > 0.8:
                 can_attached = True
 
         elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT:
             phase_name = "4. Vertical Lift"
             alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP) / float(T_LIFT)
-            ee_pos = interpolate(grasp_pos, lift_pos, alpha)
-            ee_quat = grasp_quat.copy()
+            ee_pos = interpolate(grasp_ee_pos, lift_pos, alpha)
+            ee_quat = quat_slerp(grasp_quat, lift_quat, alpha)
             hand_dof = hand_grasp.copy()
             can_attached = True
 
@@ -200,7 +223,7 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
             phase_name = "5. Transit to Box"
             alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT) / float(T_TRANSIT)
             ee_pos = interpolate(lift_pos, box_hover_pos, alpha)
-            ee_quat = grasp_quat.copy()
+            ee_quat = quat_slerp(lift_quat, place_quat, alpha)
             hand_dof = hand_grasp.copy()
             can_attached = True
 
@@ -208,7 +231,7 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
             phase_name = "6. Lower into Box"
             alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT) / float(T_LOWER)
             ee_pos = interpolate(box_hover_pos, place_pos, alpha)
-            ee_quat = grasp_quat.copy()
+            ee_quat = place_quat.copy()
             hand_dof = hand_grasp.copy()
             can_attached = True
 
@@ -216,8 +239,8 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
             phase_name = "7. Release Fingers"
             alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER) / float(T_RELEASE)
             ee_pos = place_pos.copy()
-            ee_quat = grasp_quat.copy()
-            hand_dof = interpolate(hand_grasp, hand_open, alpha)
+            ee_quat = place_quat.copy()
+            hand_dof = interpolate(hand_grasp, hand_release, alpha)
             if alpha > 0.4:
                 can_attached = False
 
@@ -225,27 +248,44 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
             phase_name = "8. Ascend Out of Box"
             can_attached = False
             alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE) / float(T_RETRACT1)
-            ee_pos = interpolate(place_pos, retract_lift_pos, alpha)
-            ee_quat = grasp_quat.copy()
-            hand_dof = hand_open.copy()
+            ee_pos = interpolate(place_pos, retract_lift, alpha)
+            ee_quat = place_quat.copy()
+            hand_dof = hand_release.copy()
 
-        else:
-            phase_name = "9. Return to Home Stance"
+        elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2:
+            phase_name = "9. Retract via point 1"
             can_attached = False
             alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1) / float(T_RETRACT2)
-            ee_pos = interpolate(retract_lift_pos, right_ee_home[:3], alpha)
-            ee_quat = quat_slerp(grasp_quat, right_ee_home[3:7], alpha)
-            hand_dof = hand_open.copy()
+            ee_pos = interpolate(retract_lift, retract_via1[:3], alpha)
+            ee_quat = quat_slerp(place_quat, retract_via1[3:7], alpha)
+            hand_dof = interpolate(hand_release, hand_home, alpha)
 
-        right_ee_cmd = np.concatenate([ee_pos, ee_quat]).astype(np.float32)
+        elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2 + T_RETRACT3:
+            phase_name = "10. Retract via point 2"
+            can_attached = False
+            alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1 - T_RETRACT2) / float(T_RETRACT3)
+            ee_pos = interpolate(retract_via1[:3], retract_via2[:3], alpha)
+            ee_quat = quat_slerp(retract_via1[3:7], retract_via2[3:7], alpha)
+            hand_dof = hand_home.copy()
 
+        else:
+            phase_name = "11. Return Home"
+            can_attached = False
+            alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1 - T_RETRACT2 - T_RETRACT3) / float(T_RETRACT4)
+            ee_pos = interpolate(retract_via2[:3], right_ee_home[:3], alpha)
+            ee_quat = quat_slerp(retract_via2[3:7], right_ee_home[3:7], alpha)
+            hand_dof = hand_home.copy()
+
+        # Synchronize can state in palm during grasp
         if can_attached:
             can_state = env_unwrapped.can.data.default_root_state.clone()
-            can_target_pos = ee_pos + relative_can_offset
+            can_target_pos = ee_pos + relative_can_in_hand
             can_state[0, 0:3] = torch.tensor(can_target_pos, device=can_state.device)
             can_state[0, 3:7] = torch.tensor([0.7071, 0.7071, 0.0, 0.0], device=can_state.device)
             can_state[0, 7:13] = 0.0
             env_unwrapped.can.write_root_state_to_sim(can_state)
+
+        right_ee_cmd = np.concatenate([ee_pos, ee_quat]).astype(np.float32)
 
         ik_step(
             env_unwrapped,
@@ -265,7 +305,7 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
 
         if video_writer is not None:
             rgb_frame = env_results[0]["fixed_rgb"][0].cpu().numpy()[:, :, ::-1].copy()
-            cv2.putText(rgb_frame, "Task: Copy-Stack-Can (Expert Single Demo)", (30, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
+            cv2.putText(rgb_frame, "Task: Copy-Stack-Can (Industrial Scene)", (30, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
             cv2.putText(rgb_frame, f"Phase: {phase_name} [Step {step:03d}/{total_steps}]", (30, 80), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
             cv2.putText(rgb_frame, f"EE Pos:  [{ee_pos[0]:.3f}, {ee_pos[1]:.3f}, {ee_pos[2]:.3f}]", (30, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (200, 200, 200), 2)
             cv2.putText(rgb_frame, f"Can Pos: [{curr_can_pos[0]:.3f}, {curr_can_pos[1]:.3f}, {curr_can_pos[2]:.3f}]", (30, 155), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (200, 200, 200), 2)
@@ -310,50 +350,31 @@ def main():
     ik_controllers = (left_ik_controller, right_ik_controller)
     buffers = (left_ik_commands_world, left_ik_commands_robot, right_ik_commands_world, right_ik_commands_robot, action)
 
-    # Setup video recording
     video_writer = None
-    if not args_cli.no_video and not args_cli.loop:
+    if not args_cli.no_video:
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
         video_writer = cv2.VideoWriter(video_path, fourcc, 30, (1280, 720))
 
-    episode = 0
-    last_success = False
-
-    while simulation_app.is_running():
-        episode += 1
-        print(f"\n--- [Episode #{episode}] Starting Demo Execution ---", flush=True)
-        env.reset()
-        last_success = execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer=video_writer)
-
-        if not args_cli.loop:
-            break
-
-    if video_writer is not None:
-        video_writer.release()
-        print("\n[3/3] Demo execution completed & video released!", flush=True)
-        print(f"-> Success Triggered: {last_success}", flush=True)
-        print(f"-> Video Output: {video_path}", flush=True)
-        print(f"-> File Size: {os.path.getsize(video_path) / (1024*1024):.2f} MB", flush=True)
+    if args_cli.loop:
+        print("=== RUNNING IN CONTINUOUS GUI LOOP MODE (Press Ctrl+C to stop) ===")
+        loop_count = 0
+        while simulation_app.is_running():
+            loop_count += 1
+            print(f"\n--- Starting Episode Loop #{loop_count} ---")
+            env.reset()
+            execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer=None)
     else:
-        print("\n[3/3] Demo execution completed!", flush=True)
-        print(f"-> Success Triggered: {last_success}", flush=True)
+        success = execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer=video_writer)
+        if video_writer is not None:
+            video_writer.release()
+            print(f"\n=== Video demonstration saved to: {video_path} ===")
 
-    # Interactive inspection mode when GUI / livestream is active
-    if not args_cli.headless and not args_cli.no_pause and not args_cli.loop:
-        print("\n" + "="*70)
-        print("  [Isaac Sim 交互预览模式已保持运行]")
-        print("  轨迹已执行完毕！仿真视口保持开启，便于您全方位检查模型与碰撞细节：")
-        print("  - 鼠标左键拖拽：旋转 3D 观察视角 (Orbit)")
-        print("  - 鼠标滚轮/右键拖拽：缩放与平移视口 (Zoom & Pan)")
-        print("  - 场景树 (Stage): 可在右侧面板点击选中 Tray, Can, Box 检查碰撞体边界与网格")
-        print("  - 退出方式: 在运行此命令的终端中按 Ctrl + C 或直接关闭窗口")
-        print("="*70 + "\n", flush=True)
-        try:
+        if not args_cli.headless and not args_cli.no_pause:
+            print("\nTrajectory finished! Simulation window will stay open for inspection. Close window or press Ctrl+C to exit.")
             while simulation_app.is_running():
                 env.step(action)
-        except KeyboardInterrupt:
-            print("\n正在安全退出仿真应用...")
 
+    env.close()
     simulation_app.close()
 
 if __name__ == "__main__":
