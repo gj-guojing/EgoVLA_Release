@@ -120,14 +120,12 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
     # Official home stance
     right_ee_home = np.array([0.125, -0.212, 1.224, -0.244, 0.667, -0.693, -0.123], dtype=np.float32)
 
-    # Hand postures:
-    # Home: natural resting posture
+    # 灵巧手关键姿态 (从 tuned_grasp_config.json 固化的成熟参数)
     hand_home = np.array([0.24, 0.25, 0.73, 0.74, 0.32, 0.32, 0.77, 0.77, -0.06, 0.07, 0.13, 0.18], dtype=np.float32)
-    # Open: wide fingers to comfortably surround the cylinder
     hand_open = np.array([0.17, 0.17, 0.15, 0.14, 0.44, 0.44, 0.28, 0.28, 0.52, 0.00, 0.00, 0.00], dtype=np.float32)
-    # Grasp: firm natural enclosure around cylinder
-    hand_grasp = np.array([1.35, 1.35, 1.35, 1.35, 1.35, 1.35, 1.35, 1.35, 1.25, 0.20, 0.50, 1.00], dtype=np.float32)
-    # Release: open slightly to let can rest in box
+    # 固化的 55% 牢固抓握开合姿态 (Firm Grasp)
+    hand_grasp = np.array([0.82, 0.82, 0.81, 0.81, 0.94, 0.94, 0.87, 0.87, 0.92, 0.11, 0.28, 0.55], dtype=np.float32)
+    # 纸箱内微张手释放姿态
     hand_release = np.array([0.23, 0.23, 0.22, 0.22, 0.46, 0.46, 0.35, 0.35, 0.20, 0.00, 0.00, 0.00], dtype=np.float32)
 
     # 1. Warm-up settling steps (ensures RTX shaders/textures are fully compiled)
@@ -143,45 +141,45 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
         )
         env.step(action)
 
+    # 读取当前物体精确世界坐标 (无论是否开启了位置随机化)
     can_pos = env_unwrapped.can.data.root_state_w[0, :3].cpu().numpy().copy()
     box_pos = env_unwrapped.plate.data.root_state_w[0, :3].cpu().numpy().copy()
 
-    # Quaternions
-    grasp_quat = np.array([0.0453, 0.6105, -0.7795, 0.1325], dtype=np.float32)
-    lift_quat  = np.array([0.0670, 0.7180, -0.6300, 0.2890], dtype=np.float32)
+    # 调优验证通过的最优抓取四元数与纸箱放置四元数
+    grasp_quat = np.array([0.1492, 0.6530, -0.7207, 0.1786], dtype=np.float32)
+    lift_quat  = grasp_quat.copy() # 严格锁定抓取姿态，垂直纯物理抬升
     place_quat = np.array([0.1210, 0.7840, -0.4920, 0.3600], dtype=np.float32)
 
-    # Symmetrical grasp and transit waypoints:
-    # Hand palm centers directly around can: delta_X = 0.088m, delta_Z = 0.038m
-    relative_can_in_hand = np.array([0.088, 0.0, -0.038], dtype=np.float32)
+    # 独立空间偏置 (解耦抓取与放置)
+    grasp_offset = np.array([-0.1338, -0.0458, 0.0125], dtype=np.float32)
+    place_offset = np.array([-0.1243, -0.0951, 0.0850], dtype=np.float32)
 
-    pregrasp_hover = np.array([can_pos[0] - 0.150, can_pos[1], can_pos[2] + 0.160], dtype=np.float32)
-    grasp_ee_pos   = np.array([can_pos[0] - 0.088, can_pos[1], can_pos[2] + 0.038], dtype=np.float32)
-    lift_pos       = np.array([can_pos[0] - 0.115, can_pos[1], 1.280], dtype=np.float32)
-    box_hover_pos  = np.array([box_pos[0] - 0.115, box_pos[1], 1.280], dtype=np.float32)
-    place_pos      = np.array([box_pos[0] - 0.088, box_pos[1], box_pos[2] + 0.085], dtype=np.float32)
+    # 空间航点定义 (10 阶段全流程)
+    pregrasp_hover = np.array([can_pos[0] + grasp_offset[0] - 0.12, can_pos[1] + grasp_offset[1], can_pos[2] + grasp_offset[2] + 0.04], dtype=np.float32)
+    grasp_ee_pos   = np.array([can_pos[0] + grasp_offset[0], can_pos[1] + grasp_offset[1], can_pos[2] + grasp_offset[2]], dtype=np.float32)
+    lift_pos       = np.array([grasp_ee_pos[0], grasp_ee_pos[1], 1.280], dtype=np.float32)
+    box_hover_pos  = np.array([box_pos[0] + place_offset[0], box_pos[1] + place_offset[1], 1.280], dtype=np.float32)
+    place_pos      = np.array([box_pos[0] + place_offset[0], box_pos[1] + place_offset[1], box_pos[2] + place_offset[2]], dtype=np.float32)
     retract_lift   = np.array([place_pos[0], place_pos[1], 1.260], dtype=np.float32)
 
-    # Singularity-free collision-avoidance retraction waypoints
+    # 无奇点避障回缩航点
     retract_via1   = np.array([0.286, -0.212, 1.229, 0.027, 0.747, -0.590, 0.306], dtype=np.float32)
-    retract_via2   = np.array([0.145, -0.214, 1.134, -0.200, 0.692, -0.627, -0.298], dtype=np.float32)
 
-    T_APPROACH1 = 30
-    T_APPROACH2 = 25
-    T_GRASP     = 30
-    T_LIFT      = 35
-    T_TRANSIT   = 45
-    T_LOWER     = 35
-    T_RELEASE   = 25
-    T_RETRACT1  = 20
-    T_RETRACT2  = 25
-    T_RETRACT3  = 25
-    T_RETRACT4  = 20
+    # 帧数规划 (共 10 阶段，285 步)
+    T_APPROACH1 = 30  # 1. 进场预对准点 (手指展开)
+    T_APPROACH2 = 25  # 2. 沿中轴直线推入包络可乐
+    T_GRASP     = 25  # 3. 闭合手指牢固握紧
+    T_LIFT      = 35  # 4. 严格纯物理垂直抬升脱离托盘
+    T_TRANSIT   = 45  # 5. 高空平移至纸箱上方
+    T_LOWER     = 35  # 6. 垂直下放进纸箱内部
+    T_RELEASE   = 25  # 7. 微张手指释放可乐
+    T_RETRACT1  = 20  # 8. 手臂垂直升出纸箱
+    T_RETRACT2  = 25  # 9. 避障回缩过渡
+    T_RETRACT3  = 20  # 10. 平稳返回待机站姿
 
-    total_steps = T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2 + T_RETRACT3 + T_RETRACT4
+    total_steps = T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2 + T_RETRACT3
 
     success_triggered = False
-    can_attached = False
 
     for step in range(total_steps):
         phase_name = ""
@@ -192,7 +190,6 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
             ee_pos = interpolate(right_ee_home[:3], pregrasp_hover, alpha)
             ee_quat = quat_slerp(right_ee_home[3:7], grasp_quat, alpha)
             hand_dof = interpolate(hand_home, hand_open, alpha)
-            can_attached = False
 
         elif step < T_APPROACH1 + T_APPROACH2:
             phase_name = "2. Enclose Can"
@@ -200,24 +197,20 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
             ee_pos = interpolate(pregrasp_hover, grasp_ee_pos, alpha)
             ee_quat = grasp_quat.copy()
             hand_dof = hand_open.copy()
-            can_attached = False
 
         elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP:
-            phase_name = "3. Grasping Can"
+            phase_name = "3. Firm Grasp"
             alpha = (step - T_APPROACH1 - T_APPROACH2) / float(T_GRASP)
             ee_pos = grasp_ee_pos.copy()
             ee_quat = grasp_quat.copy()
             hand_dof = interpolate(hand_open, hand_grasp, alpha)
-            if alpha > 0.8:
-                can_attached = True
 
         elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT:
-            phase_name = "4. Vertical Lift"
+            phase_name = "4. Vertical Lift (Pure Physics)"
             alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP) / float(T_LIFT)
             ee_pos = interpolate(grasp_ee_pos, lift_pos, alpha)
-            ee_quat = quat_slerp(grasp_quat, lift_quat, alpha)
+            ee_quat = lift_quat.copy() # 严格锁死姿态
             hand_dof = hand_grasp.copy()
-            can_attached = True
 
         elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT:
             phase_name = "5. Transit to Box"
@@ -225,7 +218,6 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
             ee_pos = interpolate(lift_pos, box_hover_pos, alpha)
             ee_quat = quat_slerp(lift_quat, place_quat, alpha)
             hand_dof = hand_grasp.copy()
-            can_attached = True
 
         elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER:
             phase_name = "6. Lower into Box"
@@ -233,7 +225,6 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
             ee_pos = interpolate(box_hover_pos, place_pos, alpha)
             ee_quat = place_quat.copy()
             hand_dof = hand_grasp.copy()
-            can_attached = True
 
         elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE:
             phase_name = "7. Release Fingers"
@@ -241,12 +232,9 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
             ee_pos = place_pos.copy()
             ee_quat = place_quat.copy()
             hand_dof = interpolate(hand_grasp, hand_release, alpha)
-            if alpha > 0.4:
-                can_attached = False
 
         elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1:
             phase_name = "8. Ascend Out of Box"
-            can_attached = False
             alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE) / float(T_RETRACT1)
             ee_pos = interpolate(place_pos, retract_lift, alpha)
             ee_quat = place_quat.copy()
@@ -254,37 +242,19 @@ def execute_trajectory(env, env_unwrapped, ik_controllers, buffers, video_writer
 
         elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2:
             phase_name = "9. Retract via point 1"
-            can_attached = False
             alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1) / float(T_RETRACT2)
             ee_pos = interpolate(retract_lift, retract_via1[:3], alpha)
             ee_quat = quat_slerp(place_quat, retract_via1[3:7], alpha)
             hand_dof = interpolate(hand_release, hand_home, alpha)
 
-        elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2 + T_RETRACT3:
-            phase_name = "10. Retract via point 2"
-            can_attached = False
-            alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1 - T_RETRACT2) / float(T_RETRACT3)
-            ee_pos = interpolate(retract_via1[:3], retract_via2[:3], alpha)
-            ee_quat = quat_slerp(retract_via1[3:7], retract_via2[3:7], alpha)
-            hand_dof = hand_home.copy()
-
         else:
-            phase_name = "11. Return Home"
-            can_attached = False
-            alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1 - T_RETRACT2 - T_RETRACT3) / float(T_RETRACT4)
-            ee_pos = interpolate(retract_via2[:3], right_ee_home[:3], alpha)
-            ee_quat = quat_slerp(retract_via2[3:7], right_ee_home[3:7], alpha)
+            phase_name = "10. Return Home"
+            alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1 - T_RETRACT2) / float(T_RETRACT3)
+            ee_pos = interpolate(retract_via1[:3], right_ee_home[:3], alpha)
+            ee_quat = quat_slerp(retract_via1[3:7], right_ee_home[3:7], alpha)
             hand_dof = hand_home.copy()
 
-        # Synchronize can state in palm during grasp
-        if can_attached:
-            can_state = env_unwrapped.can.data.default_root_state.clone()
-            can_target_pos = ee_pos + relative_can_in_hand
-            can_state[0, 0:3] = torch.tensor(can_target_pos, device=can_state.device)
-            can_state[0, 3:7] = torch.tensor([0.7071, 0.7071, 0.0, 0.0], device=can_state.device)
-            can_state[0, 7:13] = 0.0
-            env_unwrapped.can.write_root_state_to_sim(can_state)
-
+        # 纯物理接触抓取：彻底移除人工 write_root_state_to_sim 坐标覆写
         right_ee_cmd = np.concatenate([ee_pos, ee_quat]).astype(np.float32)
 
         ik_step(
