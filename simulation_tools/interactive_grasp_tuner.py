@@ -123,6 +123,30 @@ def quat_slerp(q0, q1, alpha):
     res = q0 * np.cos(theta) + q_perp * np.sin(theta)
     return res / np.linalg.norm(res)
 
+def compute_bezier_arch_point(p_start, p_end, peak_z, t):
+    """
+    计算起点与终点之间的三维三次贝塞尔平滑空间拱形弧线点:
+    - p_start: 弧线起点 (X, Y, Z)
+    - p_end: 弧线终点 (X, Y, Z)
+    - peak_z: 期望空中最高峰值高度 (例如 1.280m)
+    - t: 归一化插值进度 [0, 1]
+    
+    采用解析反解控制点高度公式:
+    H_ctrl = (4/3) * peak_z - (Z_start + Z_end) / 6
+    控制点 P1 位于起点正上方，P2 位于终点正上方，保证切线纯垂直进出，中间完美隆起至 peak_z
+    """
+    z0 = float(p_start[2])
+    z3 = float(p_end[2])
+    h_ctrl = (4.0 / 3.0) * float(peak_z) - (z0 + z3) / 6.0
+
+    p0 = np.array(p_start, dtype=np.float32)
+    p1 = np.array([p_start[0], p_start[1], h_ctrl], dtype=np.float32)
+    p2 = np.array([p_end[0], p_end[1], h_ctrl], dtype=np.float32)
+    p3 = np.array(p_end, dtype=np.float32)
+
+    inv_t = 1.0 - t
+    return (inv_t**3) * p0 + 3.0 * (inv_t**2) * t * p1 + 3.0 * inv_t * (t**2) * p2 + (t**3) * p3
+
 def ik_step(env_u, left_ik, right_ik, l_cmd_w, r_cmd_w, l_cmd_r, r_cmd_r, l_goal, r_goal, l_dof, r_dof, action):
     robot_pose_w = env_u.robot.data.root_state_w[:, 0:7]
     l_jac = env_u.robot.root_physx_view.get_jacobians()[:, env_u.left_ee_idx - 1, :, env_u.cfg.left_arm_cfg.joint_ids]
@@ -503,16 +527,20 @@ def main():
         current_box_p = env_u.plate.data.root_state_w[0, :3].cpu().numpy().copy()
         print(f"[TEST TARGET] 目标物体当前实际坐标: Can={np.round(current_can_p, 3)}, Box={np.round(current_box_p, 3)}")
 
-        # 航点位姿定义 (与 step_next_stage 保持严格一致)
+        # 姿态四元数定义
         lift_quat  = grasp_quat.copy()
         place_quat = np.array([0.1210, 0.7840, -0.4920, 0.3600], dtype=np.float32)
 
+        # 空间航点定义 (两端垂直小保护 + 核心转场平滑弧线)
         pregrasp_hover = np.array([current_can_p[0] + offset_x - 0.12, current_can_p[1] + offset_y, current_can_p[2] + offset_z + 0.04], dtype=np.float32)
         grasp_ee_pos   = np.array([current_can_p[0] + offset_x, current_can_p[1] + offset_y, current_can_p[2] + offset_z], dtype=np.float32)
-        # 纯垂直抬升：X/Y 与抓取点完全锁死，四元数严格锁定 grasp_quat
-        lift_pos       = np.array([grasp_ee_pos[0], grasp_ee_pos[1], 1.280], dtype=np.float32)
-        box_hover_pos  = np.array([current_box_p[0] + place_offset_x, current_box_p[1] + place_offset_y, 1.280], dtype=np.float32)
         place_pos      = np.array([current_box_p[0] + place_offset_x, current_box_p[1] + place_offset_y, current_box_p[2] + place_offset_z], dtype=np.float32)
+        
+        # 贝塞尔平滑拱形弧线起点与终点 (离盘 6cm 处开始起弧，入箱口 5cm 处结束弧线)
+        arch_start_pos = np.array([grasp_ee_pos[0], grasp_ee_pos[1], grasp_ee_pos[2] + 0.06], dtype=np.float32)
+        arch_end_pos   = np.array([place_pos[0], place_pos[1], place_pos[2] + 0.05], dtype=np.float32)
+        PEAK_LIFT_Z    = 1.280 # 严格锁死空中最高峰值高度为 1.280m
+
         retract_lift   = np.array([place_pos[0], place_pos[1], 1.260], dtype=np.float32)
         retract_via1   = np.array([0.286, -0.212, 1.229, 0.027, 0.747, -0.590, 0.306], dtype=np.float32)
 
@@ -522,18 +550,18 @@ def main():
         hand_grasp = tuned_hand_grasp.copy()
         hand_release = np.array([0.23, 0.23, 0.22, 0.22, 0.46, 0.46, 0.35, 0.35, 0.20, 0.00, 0.00, 0.00], dtype=np.float32)
 
-        # 阶段与帧数规划
-        T_APPROACH1 = 30
-        T_APPROACH2 = 25
-        T_GRASP     = 25
-        T_LIFT      = 35
-        T_TRANSIT   = 45
-        T_LOWER     = 35
-        T_RELEASE   = 25
-        T_RETRACT1  = 20
-        T_RETRACT2  = 25
-        T_RETRACT3  = 20
-        total_steps = T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2 + T_RETRACT3
+        # 阶段与帧数规划 (融合为 8 阶段高效平滑流程: 垂直微抬 -> 贝塞尔空中平滑飞越 -> 垂直平稳入箱)
+        T_APPROACH1 = 30  # 1. 接近后方预对准点 (手指展开)
+        T_APPROACH2 = 25  # 2. 沿中线直线推入可乐两侧
+        T_GRASP     = 25  # 3. 闭合手指稳稳抓牢可乐
+        T_LIFT_PREP = 15  # 4. 纯垂直微抬 6cm 稳健离盘 (消除侧向剪切，杜绝蹭盘)
+        T_ARCH      = 55  # 5. 三维三次贝塞尔平滑空间拱形飞跃 (空中一气呵成，峰值严格1.28m)
+        T_LOWER_BOX = 20  # 6. 纯垂直微降 5cm 就位于箱底放置点
+        T_RELEASE   = 25  # 7. 松开手指放置可乐
+        T_RETRACT1  = 20  # 8. 手臂垂直升出纸箱
+        T_RETRACT2  = 25  # 9. 避障回缩 1
+        T_RETRACT3  = 20  # 10. 机械臂安全返回待机站姿
+        total_steps = T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT_PREP + T_ARCH + T_LOWER_BOX + T_RELEASE + T_RETRACT1 + T_RETRACT2 + T_RETRACT3
 
         for step in range(total_steps):
             if step < T_APPROACH1:
@@ -560,49 +588,50 @@ def main():
                 ee_quat = grasp_quat.copy()
                 hand_dof = hand_open + (hand_grasp - hand_open) * smooth_alpha
 
-            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT:
-                phase_name = "4/10 垂直平稳抬升脱离托盘"
-                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP) / float(T_LIFT)
+            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT_PREP:
+                phase_name = "4/10 垂直微抬 6cm (纯物理稳健离盘)"
+                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP) / float(T_LIFT_PREP)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
-                ee_pos = grasp_ee_pos + (lift_pos - grasp_ee_pos) * smooth_alpha
+                ee_pos = grasp_ee_pos + (arch_start_pos - grasp_ee_pos) * smooth_alpha
                 ee_quat = grasp_quat.copy()
                 hand_dof = hand_grasp.copy()
 
-            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT:
-                phase_name = "5/10 高空平移运送至纸箱上方"
-                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT) / float(T_TRANSIT)
+            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT_PREP + T_ARCH:
+                phase_name = "5/10 三维贝塞尔平滑空间拱形飞跃 (峰值 1.28m)"
+                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT_PREP) / float(T_ARCH)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
-                ee_pos = lift_pos + (box_hover_pos - lift_pos) * smooth_alpha
+                # 沿三次贝塞尔空间抛物线前进，姿态全局平滑插值过渡
+                ee_pos = compute_bezier_arch_point(arch_start_pos, arch_end_pos, PEAK_LIFT_Z, smooth_alpha)
                 ee_quat = quat_slerp(grasp_quat, place_quat, smooth_alpha)
                 hand_dof = hand_grasp.copy()
 
-            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER:
-                phase_name = "6/10 垂直下放进纸箱内部"
-                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT) / float(T_LOWER)
+            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT_PREP + T_ARCH + T_LOWER_BOX:
+                phase_name = "6/10 垂直微降 5cm 就位纸箱底部"
+                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT_PREP - T_ARCH) / float(T_LOWER_BOX)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
-                ee_pos = box_hover_pos + (place_pos - box_hover_pos) * smooth_alpha
+                ee_pos = arch_end_pos + (place_pos - arch_end_pos) * smooth_alpha
                 ee_quat = place_quat.copy()
                 hand_dof = hand_grasp.copy()
 
-            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE:
+            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT_PREP + T_ARCH + T_LOWER_BOX + T_RELEASE:
                 phase_name = "7/10 松开手指放置可乐"
-                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER) / float(T_RELEASE)
+                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT_PREP - T_ARCH - T_LOWER_BOX) / float(T_RELEASE)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
                 ee_pos = place_pos.copy()
                 ee_quat = place_quat.copy()
                 hand_dof = hand_grasp + (hand_release - hand_grasp) * smooth_alpha
 
-            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1:
+            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT_PREP + T_ARCH + T_LOWER_BOX + T_RELEASE + T_RETRACT1:
                 phase_name = "8/10 手臂垂直升出纸箱"
-                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE) / float(T_RETRACT1)
+                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT_PREP - T_ARCH - T_LOWER_BOX - T_RELEASE) / float(T_RETRACT1)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
                 ee_pos = place_pos + (retract_lift - place_pos) * smooth_alpha
                 ee_quat = place_quat.copy()
                 hand_dof = hand_release.copy()
 
-            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2:
+            elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT_PREP + T_ARCH + T_LOWER_BOX + T_RELEASE + T_RETRACT1 + T_RETRACT2:
                 phase_name = "9/10 无奇异点路径回缩 1"
-                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1) / float(T_RETRACT2)
+                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT_PREP - T_ARCH - T_LOWER_BOX - T_RELEASE - T_RETRACT1) / float(T_RETRACT2)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
                 ee_pos = retract_lift + (retract_via1[:3] - retract_lift) * smooth_alpha
                 ee_quat = quat_slerp(place_quat, retract_via1[3:7], smooth_alpha)
@@ -610,7 +639,7 @@ def main():
 
             else:
                 phase_name = "10/10 机械臂安全返回待机站姿"
-                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1 - T_RETRACT2) / float(T_RETRACT3)
+                alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT_PREP - T_ARCH - T_LOWER_BOX - T_RELEASE - T_RETRACT1 - T_RETRACT2) / float(T_RETRACT3)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
                 ee_pos = retract_via1[:3] + (right_ee_home[:3] - retract_via1[:3]) * smooth_alpha
                 ee_quat = quat_slerp(retract_via1[3:7], right_ee_home[3:7], smooth_alpha)
