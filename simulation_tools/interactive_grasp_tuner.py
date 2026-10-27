@@ -181,14 +181,24 @@ def main():
     DEFAULT_OFFSET_Z = 0.038
     DEFAULT_GRASP_QUAT = np.array([0.0453, 0.6105, -0.7795, 0.1325], dtype=np.float32)
 
+    # Baseline default place parameters (relative to box center)
+    DEFAULT_PLACE_OFFSET_X = -0.1400
+    DEFAULT_PLACE_OFFSET_Y = 0.0000
+    DEFAULT_PLACE_OFFSET_Z = 0.0850
+
     # Offset tuning parameters relative to can center
     offset_x = DEFAULT_OFFSET_X
     offset_y = DEFAULT_OFFSET_Y
     offset_z = DEFAULT_OFFSET_Z
     grasp_quat = DEFAULT_GRASP_QUAT.copy()
 
+    # Offset tuning parameters relative to box center (纸箱放置独立偏置)
+    place_offset_x = DEFAULT_PLACE_OFFSET_X
+    place_offset_y = DEFAULT_PLACE_OFFSET_Y
+    place_offset_z = DEFAULT_PLACE_OFFSET_Z
+
     def load_saved_config_into_memory():
-        nonlocal offset_x, offset_y, offset_z, grasp_quat, aperture_ratio, current_hand_dof, tuned_hand_grasp
+        nonlocal offset_x, offset_y, offset_z, grasp_quat, aperture_ratio, current_hand_dof, tuned_hand_grasp, place_offset_x, place_offset_y, place_offset_z
         if os.path.exists(config_save_path):
             try:
                 with open(config_save_path, "r", encoding="utf-8") as f:
@@ -209,6 +219,13 @@ def main():
                     if "ee_grasp_quat" in saved_cfg:
                         grasp_quat = np.array(saved_cfg["ee_grasp_quat"], dtype=np.float32)
 
+                # Load independent place offsets if present
+                if "phase_4_lift_and_place" in saved_cfg:
+                    p4 = saved_cfg["phase_4_lift_and_place"]
+                    if "place_offset_relative_to_box" in p4:
+                        p_off = p4["place_offset_relative_to_box"]
+                        place_offset_x, place_offset_y, place_offset_z = float(p_off[0]), float(p_off[1]), float(p_off[2])
+
                 if "phase_3_firm_grasp" in saved_cfg:
                     p3 = saved_cfg["phase_3_firm_grasp"]
                     aperture_ratio = float(p3.get("aperture_percent", 80.0)) / 100.0
@@ -219,7 +236,8 @@ def main():
                     tuned_hand_grasp = np.array(h_dict.get("joint_angles_rad", hand_full_open + (hand_full_close - hand_full_open) * aperture_ratio), dtype=np.float32)
 
                 print(f"\n[INFO] Successfully loaded configuration from: {config_save_path}")
-                print(f"       Grasp Offsets: X={offset_x:+.4f}, Y={offset_y:+.4f}, Z={offset_z:+.4f}")
+                print(f"       Grasp Offsets (Can): X={offset_x:+.4f}, Y={offset_y:+.4f}, Z={offset_z:+.4f}")
+                print(f"       Place Offsets (Box): X={place_offset_x:+.4f}, Y={place_offset_y:+.4f}, Z={place_offset_z:+.4f}")
                 print(f"       Grasp Quat: {[round(float(v), 4) for v in grasp_quat]}")
                 print(f"       Aperture: {aperture_ratio*100:.1f}%\n")
                 return True
@@ -290,6 +308,7 @@ def main():
     # 步骤单步与多阶段分步执行器 (Step-by-Step Trajectory Player)
     # -------------------------------------------------------------
     stage_idx = 0
+    at_box_place = False
     stages_info = [
         ("0. 初始待机位 (Home)", 20),
         ("1. 进场预对准 (Approach Hover，手指展开)", 30),
@@ -297,7 +316,7 @@ def main():
         ("3. 闭合手指抓牢 (Firm Grasp)", 25),
         ("4. 垂直抬升脱离托盘 (Vertical Lift)", 35),
         ("5. 高空平移至纸箱上方 (Transit to Box)", 45),
-        ("6. 垂直下放进纸箱 (Lower into Box)", 35),
+        ("6. 垂直下放进纸箱 (Lower into Box) [已支持停顿微调位姿]", 35),
         ("7. 微张手释放可乐 (Release Fingers)", 25),
         ("8. 手臂升出纸箱 (Ascend Out)", 20),
         ("9. 避障回缩 (Retract via 1)", 25),
@@ -307,19 +326,20 @@ def main():
 
     def step_next_stage():
         """从头或者依次执行下一个完整阶段（共 10 阶段）"""
-        nonlocal stage_idx, target_right_ee, current_hand_dof, step_can_attached, at_can
+        nonlocal stage_idx, target_right_ee, current_hand_dof, step_can_attached, at_can, at_box_place
         current_can_p = env_u.can.data.root_state_w[0, :3].cpu().numpy().copy()
         current_box_p = env_u.plate.data.root_state_w[0, :3].cpu().numpy().copy()
 
-        lift_quat  = np.array([0.0670, 0.7180, -0.6300, 0.2890], dtype=np.float32)
+        lift_quat  = grasp_quat.copy()
         place_quat = np.array([0.1210, 0.7840, -0.4920, 0.3600], dtype=np.float32)
 
         pregrasp_hover = np.array([current_can_p[0] + offset_x - 0.12, current_can_p[1] + offset_y, current_can_p[2] + offset_z + 0.04], dtype=np.float32)
         grasp_ee_pos   = np.array([current_can_p[0] + offset_x, current_can_p[1] + offset_y, current_can_p[2] + offset_z], dtype=np.float32)
-        # 抬起高度与箱子悬停点：X/Y 保持与当前调好的抓取点完全一致（纯垂直抬升，绝不水平晃动，手腕姿态严格保持 grasp_quat）
+        # 纯垂直抬升：X/Y 保持与抓取点锁死，纯 Z 轴上升
         lift_pos       = np.array([grasp_ee_pos[0], grasp_ee_pos[1], 1.280], dtype=np.float32)
-        box_hover_pos  = np.array([current_box_p[0] + offset_x, current_box_p[1] + offset_y, 1.280], dtype=np.float32)
-        place_pos      = np.array([current_box_p[0] + offset_x, current_box_p[1] + offset_y, current_box_p[2] + 0.085], dtype=np.float32)
+        # 纸箱上方悬停与下放：使用独立的 place_offset_x, place_offset_y, place_offset_z
+        box_hover_pos  = np.array([current_box_p[0] + place_offset_x, current_box_p[1] + place_offset_y, 1.280], dtype=np.float32)
+        place_pos      = np.array([current_box_p[0] + place_offset_x, current_box_p[1] + place_offset_y, current_box_p[2] + place_offset_z], dtype=np.float32)
         retract_lift   = np.array([place_pos[0], place_pos[1], 1.260], dtype=np.float32)
         retract_via1   = np.array([0.286, -0.212, 1.229, 0.027, 0.747, -0.590, 0.306], dtype=np.float32)
 
@@ -333,6 +353,7 @@ def main():
             print("\n[STEP] 已经到达最后阶段！自动从阶段 0 重新开始...\n")
             reset_all_including_robot()
             stage_idx = 0
+            at_box_place = False
             return
 
         stage_idx += 1
@@ -349,24 +370,34 @@ def main():
 
             if stage_idx == 1: # Approach Hover
                 goal_pos, goal_quat, goal_hand = pregrasp_hover, grasp_quat, hand_open
+                at_box_place = False
             elif stage_idx == 2: # Enclose Can
                 goal_pos, goal_quat, goal_hand = grasp_ee_pos, grasp_quat, hand_open
+                at_box_place = False
             elif stage_idx == 3: # Firm Grasp
                 goal_pos, goal_quat, goal_hand = grasp_ee_pos, grasp_quat, hand_grasp
+                at_box_place = False
             elif stage_idx == 4: # Lift (严格纯物理抬升：姿态与抓取时完全一致，X/Y保持静止，纯Z轴上升)
                 goal_pos, goal_quat, goal_hand = lift_pos, grasp_quat, hand_grasp
+                at_box_place = False
             elif stage_idx == 5: # Transit
                 goal_pos, goal_quat, goal_hand = box_hover_pos, place_quat, hand_grasp
-            elif stage_idx == 6: # Lower into Box
+                at_box_place = False
+            elif stage_idx == 6: # Lower into Box (在此阶段停顿，支持 wsadqe 微调放置偏置)
                 goal_pos, goal_quat, goal_hand = place_pos, place_quat, hand_grasp
+                at_box_place = True
             elif stage_idx == 7: # Release
                 goal_pos, goal_quat, goal_hand = place_pos, place_quat, hand_release
+                at_box_place = False
             elif stage_idx == 8: # Ascend Out
                 goal_pos, goal_quat, goal_hand = retract_lift, place_quat, hand_release
+                at_box_place = False
             elif stage_idx == 9: # Retract via 1
                 goal_pos, goal_quat, goal_hand = retract_via1[:3], retract_via1[3:7], hand_home
+                at_box_place = False
             elif stage_idx == 10: # Return Home
                 goal_pos, goal_quat, goal_hand = right_ee_home[:3], right_ee_home[3:7], hand_home
+                at_box_place = False
 
             cur_pos = start_pos + (goal_pos - start_pos) * smooth_alpha
             cur_quat = quat_slerp(start_quat, goal_quat, smooth_alpha)
@@ -378,7 +409,12 @@ def main():
             ik_step(env_u, left_ik, right_ik, l_w, r_w, l_r, r_r, left_ee_idle, target_right_ee, left_hand_idle, current_hand_dof, action)
             env.step(action)
 
-        print(f"    --> [STAGE {stage_idx} 完毕] 当前位姿已就绪，可按 [b] 执行下一步，或按 [r] 从头重置。")
+        if stage_idx == 6:
+            print(f"    --> [STAGE 6 完毕: 纸箱内部就位] 当前处于纸箱放置位！")
+            print(f"        👉 您现在可以直接按 [w/s/a/d/q/e] 微调手在箱子内的前后/左右/上下放置位置！")
+            print(f"        👉 微调满意后按 [p] 即可自动将放置偏置保存至配置文件，按 [b] 执行释放阶段。")
+        else:
+            print(f"    --> [STAGE {stage_idx} 完毕] 当前位姿已就绪，可按 [b] 执行下一步，或按 [r] 从头重置。")
 
     def execute_full_pick_and_place_test():
         """使用当前保存/调优出的位姿偏置、四元数和合手姿态，执行完整的抓取搬运至纸箱验证流程"""
@@ -394,26 +430,24 @@ def main():
         current_can_p = env_u.can.data.root_state_w[0, :3].cpu().numpy().copy()
         current_box_p = env_u.plate.data.root_state_w[0, :3].cpu().numpy().copy()
 
-        # 航点位姿定义 (基于调优参数几何推导)
-        lift_quat  = np.array([0.0670, 0.7180, -0.6300, 0.2890], dtype=np.float32)
+        # 航点位姿定义 (与 step_next_stage 保持严格一致)
+        lift_quat  = grasp_quat.copy()
         place_quat = np.array([0.1210, 0.7840, -0.4920, 0.3600], dtype=np.float32)
 
         pregrasp_hover = np.array([current_can_p[0] + offset_x - 0.12, current_can_p[1] + offset_y, current_can_p[2] + offset_z + 0.04], dtype=np.float32)
         grasp_ee_pos   = np.array([current_can_p[0] + offset_x, current_can_p[1] + offset_y, current_can_p[2] + offset_z], dtype=np.float32)
-        lift_pos       = np.array([current_can_p[0] + offset_x - 0.02, current_can_p[1] + offset_y, 1.280], dtype=np.float32)
-        box_hover_pos  = np.array([current_box_p[0] + offset_x - 0.02, current_box_p[1] + offset_y, 1.280], dtype=np.float32)
-        place_pos      = np.array([current_box_p[0] + offset_x, current_box_p[1] + offset_y, current_box_p[2] + 0.085], dtype=np.float32)
+        # 纯垂直抬升：X/Y 与抓取点完全锁死，四元数严格锁定 grasp_quat
+        lift_pos       = np.array([grasp_ee_pos[0], grasp_ee_pos[1], 1.280], dtype=np.float32)
+        box_hover_pos  = np.array([current_box_p[0] + place_offset_x, current_box_p[1] + place_offset_y, 1.280], dtype=np.float32)
+        place_pos      = np.array([current_box_p[0] + place_offset_x, current_box_p[1] + place_offset_y, current_box_p[2] + place_offset_z], dtype=np.float32)
         retract_lift   = np.array([place_pos[0], place_pos[1], 1.260], dtype=np.float32)
         retract_via1   = np.array([0.286, -0.212, 1.229, 0.027, 0.747, -0.590, 0.306], dtype=np.float32)
-        retract_via2   = np.array([0.145, -0.214, 1.134, -0.200, 0.692, -0.627, -0.298], dtype=np.float32)
 
         hand_home = np.array([0.24, 0.25, 0.73, 0.74, 0.32, 0.32, 0.77, 0.77, -0.06, 0.07, 0.13, 0.18], dtype=np.float32)
         hand_open = hand_full_open.copy()
-        # 闭合抓取手：使用当前调优的开合度
-        hand_grasp = hand_full_open + (hand_full_close - hand_full_open) * max(aperture_ratio, 0.75)
+        # 闭合抓取手：使用调优好的 tuned_hand_grasp
+        hand_grasp = tuned_hand_grasp.copy()
         hand_release = np.array([0.23, 0.23, 0.22, 0.22, 0.46, 0.46, 0.35, 0.35, 0.20, 0.00, 0.00, 0.00], dtype=np.float32)
-
-        rel_can_in_hand = np.array([-offset_x, -offset_y, -offset_z], dtype=np.float32)
 
         # 阶段与帧数规划
         T_APPROACH1 = 30
@@ -428,8 +462,6 @@ def main():
         T_RETRACT3  = 20
         total_steps = T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2 + T_RETRACT3
 
-        can_attached = False
-
         for step in range(total_steps):
             if step < T_APPROACH1:
                 phase_name = "1/10 接近后方预对准点 (手指展开)"
@@ -438,7 +470,6 @@ def main():
                 ee_pos = right_ee_home[:3] + (pregrasp_hover - right_ee_home[:3]) * smooth_alpha
                 ee_quat = quat_slerp(right_ee_home[3:7], grasp_quat, smooth_alpha)
                 hand_dof = hand_home + (hand_open - hand_home) * smooth_alpha
-                can_attached = False
 
             elif step < T_APPROACH1 + T_APPROACH2:
                 phase_name = "2/10 沿中线直线推入可乐两侧"
@@ -447,7 +478,6 @@ def main():
                 ee_pos = pregrasp_hover + (grasp_ee_pos - pregrasp_hover) * smooth_alpha
                 ee_quat = grasp_quat.copy()
                 hand_dof = hand_open.copy()
-                can_attached = False
 
             elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP:
                 phase_name = "3/10 闭合手指稳稳抓牢可乐"
@@ -456,26 +486,22 @@ def main():
                 ee_pos = grasp_ee_pos.copy()
                 ee_quat = grasp_quat.copy()
                 hand_dof = hand_open + (hand_grasp - hand_open) * smooth_alpha
-                if alpha > 0.7:
-                    can_attached = True
 
             elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT:
                 phase_name = "4/10 垂直平稳抬升脱离托盘"
                 alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP) / float(T_LIFT)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
                 ee_pos = grasp_ee_pos + (lift_pos - grasp_ee_pos) * smooth_alpha
-                ee_quat = quat_slerp(grasp_quat, lift_quat, smooth_alpha)
+                ee_quat = grasp_quat.copy()
                 hand_dof = hand_grasp.copy()
-                can_attached = True
 
             elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT:
                 phase_name = "5/10 高空平移运送至纸箱上方"
                 alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT) / float(T_TRANSIT)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
                 ee_pos = lift_pos + (box_hover_pos - lift_pos) * smooth_alpha
-                ee_quat = quat_slerp(lift_quat, place_quat, smooth_alpha)
+                ee_quat = quat_slerp(grasp_quat, place_quat, smooth_alpha)
                 hand_dof = hand_grasp.copy()
-                can_attached = True
 
             elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER:
                 phase_name = "6/10 垂直下放进纸箱内部"
@@ -484,7 +510,6 @@ def main():
                 ee_pos = box_hover_pos + (place_pos - box_hover_pos) * smooth_alpha
                 ee_quat = place_quat.copy()
                 hand_dof = hand_grasp.copy()
-                can_attached = True
 
             elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE:
                 phase_name = "7/10 松开手指放置可乐"
@@ -493,12 +518,9 @@ def main():
                 ee_pos = place_pos.copy()
                 ee_quat = place_quat.copy()
                 hand_dof = hand_grasp + (hand_release - hand_grasp) * smooth_alpha
-                if alpha > 0.4:
-                    can_attached = False
 
             elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1:
                 phase_name = "8/10 手臂垂直升出纸箱"
-                can_attached = False
                 alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE) / float(T_RETRACT1)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
                 ee_pos = place_pos + (retract_lift - place_pos) * smooth_alpha
@@ -507,7 +529,6 @@ def main():
 
             elif step < T_APPROACH1 + T_APPROACH2 + T_GRASP + T_LIFT + T_TRANSIT + T_LOWER + T_RELEASE + T_RETRACT1 + T_RETRACT2:
                 phase_name = "9/10 无奇异点路径回缩 1"
-                can_attached = False
                 alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1) / float(T_RETRACT2)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
                 ee_pos = retract_lift + (retract_via1[:3] - retract_lift) * smooth_alpha
@@ -516,21 +537,11 @@ def main():
 
             else:
                 phase_name = "10/10 机械臂安全返回待机站姿"
-                can_attached = False
                 alpha = (step - T_APPROACH1 - T_APPROACH2 - T_GRASP - T_LIFT - T_TRANSIT - T_LOWER - T_RELEASE - T_RETRACT1 - T_RETRACT2) / float(T_RETRACT3)
                 smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
                 ee_pos = retract_via1[:3] + (right_ee_home[:3] - retract_via1[:3]) * smooth_alpha
                 ee_quat = quat_slerp(retract_via1[3:7], right_ee_home[3:7], smooth_alpha)
                 hand_dof = hand_home.copy()
-
-            # 在搬运抓牢阶段，保持可乐牢牢吸附在手心
-            if can_attached:
-                can_state = env_u.can.data.default_root_state.clone()
-                can_target_pos = ee_pos + rel_can_in_hand
-                can_state[0, 0:3] = torch.tensor(can_target_pos, device=can_state.device)
-                can_state[0, 3:7] = torch.tensor([0.7071, 0.7071, 0.0, 0.0], device=can_state.device)
-                can_state[0, 7:13] = 0.0
-                env_u.can.write_root_state_to_sim(can_state)
 
             target_right_ee[:3] = ee_pos
             target_right_ee[3:7] = ee_quat
@@ -548,9 +559,10 @@ def main():
         at_can = False
 
     def reset_all_including_robot():
-        nonlocal target_right_ee, current_hand_dof, aperture_ratio, at_can, stage_idx, step_can_attached
+        nonlocal target_right_ee, current_hand_dof, aperture_ratio, at_can, stage_idx, step_can_attached, at_box_place
         stage_idx = 0
         step_can_attached = False
+        at_box_place = False
         env_u.can.write_root_state_to_sim(can_default_root)
         env_u.tray.write_root_state_to_sim(tray_default_root)
         env_u.plate.write_root_state_to_sim(box_default_root)
@@ -586,12 +598,11 @@ def main():
 
         # 抬起高度与放置高度
         lift_height_z = 1.280
-        place_offset_z = 0.085
 
         config_data = {
             "metadata": {
                 "task": "copy_stack_can",
-                "description": "全阶段机器人灵巧手抓取搬运配置文件 (由交互调优工具自动几何推导导出)"
+                "description": "全阶段机器人灵巧手抓取搬运配置文件 (包含抓取与纸箱放置独立偏置)"
             },
             # 阶段 1：进场与预备对齐阶段 (Pre-Grasp Phase)
             "phase_1_pre_grasp": {
@@ -615,10 +626,10 @@ def main():
                 "relative_can_in_hand": [rel_can_x, rel_can_y, rel_can_z],
                 "description": "闭合阶段：手指握紧可乐，并在后续搬运中保持可乐在掌心的相对固定"
             },
-            # 阶段 4：抬起与放置 (Lift & Place Phase)
+            # 阶段 4：抬起与放置 (Lift & Place Phase - 拥有独立的纸箱放置偏置)
             "phase_4_lift_and_place": {
                 "lift_target_z": lift_height_z,
-                "place_offset_relative_to_box": [round(float(offset_x), 4), round(float(offset_y), 4), place_offset_z],
+                "place_offset_relative_to_box": [round(float(place_offset_x), 4), round(float(place_offset_y), 4), round(float(place_offset_z), 4)],
                 "hand_release_dof": [0.23, 0.23, 0.22, 0.22, 0.46, 0.46, 0.35, 0.35, 0.20, 0.00, 0.00, 0.00],
                 "description": "放置阶段：抬升到安全高度，运抵纸箱上方，降下后微张手释放"
             },
@@ -636,24 +647,21 @@ def main():
             json.dump(config_data, f, indent=4, ensure_ascii=False)
 
         print("\n\n" + "="*80)
-        print(">>> [SUCCESS: 全阶段完整抓取参数已结构化保存] <<<")
+        print(">>> [SUCCESS: 全阶段完整参数已保存 (含独立抓取偏置与放置偏置)] <<<")
         print(f"配置文件已自动写入: {config_save_path}")
         print("-" * 80)
         print("【已自动导出的专家脚本 (expert_copy_stack_can_single.py) 核心配置代码块】:")
         print("```python")
-        print(f"    # 1. 手腕相对于可乐圆心的抓取偏置 (Grasp Offset):")
+        print(f"    # 1. 抓取偏置 (相对于可乐圆心):")
         print(f"    grasp_ee_pos = can_pos + np.array([{offset_x:.4f}, {offset_y:.4f}, {offset_z:.4f}], dtype=np.float32)")
         print(f"    grasp_quat   = np.array({[round(float(v), 4) for v in grasp_quat]}, dtype=np.float32)")
         print(f"")
-        print(f"    # 2. 抓取前预备对准点 (Pre-grasp Hover，后方安全距离 12cm):")
-        print(f"    pregrasp_hover = can_pos + np.array([{pregrasp_offset_x:.4f}, {pregrasp_offset_y:.4f}, {pregrasp_offset_z:.4f}], dtype=np.float32)")
+        print(f"    # 2. 独立放置偏置 (相对于纸箱几何中心，确保可乐落入箱底不磕碰):")
+        print(f"    place_pos    = box_pos + np.array([{place_offset_x:.4f}, {place_offset_y:.4f}, {place_offset_z:.4f}], dtype=np.float32)")
         print(f"")
         print(f"    # 3. 抓取前张手 vs 抓取后合手 12-DOF 关节角度:")
-        print(f"    hand_open  = np.array({[round(float(v), 3) for v in hand_full_open]}, dtype=np.float32)")
-        print(f"    hand_grasp = np.array({[round(float(v), 3) for v in current_hand_dof]}, dtype=np.float32)  # 开合比例: {aperture_ratio*100:.1f}%")
-        print(f"")
-        print(f"    # 4. 抓牢后可乐在掌心的相对固定向量 (保证抬起搬运不乱飞):")
-        print(f"    relative_can_in_hand = np.array([{rel_can_x:.4f}, {rel_can_y:.4f}, {rel_can_z:.4f}], dtype=np.float32)")
+        print(f"    hand_open    = np.array({[round(float(v), 3) for v in hand_full_open]}, dtype=np.float32)")
+        print(f"    hand_grasp   = np.array({[round(float(v), 3) for v in current_hand_dof]}, dtype=np.float32)  # 开合比例: {aperture_ratio*100:.1f}%")
         print("```")
         print("="*80 + "\n")
 
@@ -671,10 +679,10 @@ def main():
     print("  [-] / [_] / [v] : 张开 -5% (支持 -/_ 或按 v 逐步松开)")
     print("  [c]             : 一键快速握紧 (100% 闭合)")
     print("  [o]             : 一键快速完全张开 (0% 张开)")
-    print("  -------------------- 抓取空间位置微调 (10mm/击) --------------------")
-    print("  [w] / [s] : 前后移动 X +/- 10mm (解决手掌推倒可乐/插得太深)")
-    print("  [a] / [d] : 左右移动 Y +/- 10mm (解决手掌不在圆柱中线)")
-    print("  [q] / [e] : 上下移动 Z +/- 10mm (解决抓得太高或太低)")
+    print("  -------------------- 抓取与放置空间位置微调 (10mm/击) --------------------")
+    print("  [w] / [s] : 前后移动 X +/- 10mm (在可乐旁微调抓取偏置；在 Stage 6 纸箱内微调放置偏置)")
+    print("  [a] / [d] : 左右移动 Y +/- 10mm (在可乐旁微调抓取偏置；在 Stage 6 纸箱内微调放置偏置)")
+    print("  [q] / [e] : 上下移动 Z +/- 10mm (在可乐旁微调抓取偏置；在 Stage 6 纸箱内微调放置偏置)")
     print("  -------------------- 抓取手腕姿态旋转微调 (3度/击，调正手掌方向) ----")
     print("  [u] / [j] : 手腕俯仰 Pitch +/- 3° (调整手掌向下俯视或向上仰角)")
     print("  [i] / [m] : 手腕滚转 Roll  +/- 3° (调整手掌左右侧倾、旋转对正)")
@@ -710,10 +718,15 @@ def main():
                 offset_y = DEFAULT_OFFSET_Y
                 offset_z = DEFAULT_OFFSET_Z
                 grasp_quat = DEFAULT_GRASP_QUAT.copy()
+                place_offset_x = DEFAULT_PLACE_OFFSET_X
+                place_offset_y = DEFAULT_PLACE_OFFSET_Y
+                place_offset_z = DEFAULT_PLACE_OFFSET_Z
                 if at_can:
                     target_right_ee[:3] = np.array([can_p[0] + offset_x, can_p[1] + offset_y, can_p[2] + offset_z])
                     target_right_ee[3:7] = grasp_quat
-                print(f"\n[RESET OFFSET] 抓取偏置与姿态已恢复初始默认值: X={offset_x:+.4f}, Y={offset_y:+.4f}, Z={offset_z:+.4f}\n")
+                elif at_box_place:
+                    target_right_ee[:3] = np.array([box_p[0] + place_offset_x, box_p[1] + place_offset_y, box_p[2] + place_offset_z])
+                print(f"\n[RESET OFFSET] 偏置已恢复初始默认值: 抓取(Can) X={offset_x:+.4f}, Y={offset_y:+.4f}, Z={offset_z:+.4f} | 放置(Box) X={place_offset_x:+.4f}, Y={place_offset_y:+.4f}, Z={place_offset_z:+.4f}\n")
             elif key in ['g', 'G']:
                 approach_can_two_stage()
             elif key in ['h', 'H']:
@@ -747,28 +760,52 @@ def main():
             step_size = 0.01
             if key in ['w', 'W']:
                 target_right_ee[0] += step_size
-                offset_x = float(target_right_ee[0] - can_p[0])
-                print(f"\r[POS X (Front/Back)] Hand X={target_right_ee[0]:.3f} (Rel Can: {offset_x:+.4f}m)        ", end="", flush=True)
+                if at_box_place:
+                    place_offset_x = float(target_right_ee[0] - box_p[0])
+                    print(f"\r[BOX PLACE POS X] Hand X={target_right_ee[0]:.3f} (Rel Box: {place_offset_x:+.4f}m)        ", end="", flush=True)
+                else:
+                    offset_x = float(target_right_ee[0] - can_p[0])
+                    print(f"\r[CAN GRASP POS X] Hand X={target_right_ee[0]:.3f} (Rel Can: {offset_x:+.4f}m)        ", end="", flush=True)
             elif key in ['s', 'S']:
                 target_right_ee[0] -= step_size
-                offset_x = float(target_right_ee[0] - can_p[0])
-                print(f"\r[POS X (Front/Back)] Hand X={target_right_ee[0]:.3f} (Rel Can: {offset_x:+.4f}m)        ", end="", flush=True)
+                if at_box_place:
+                    place_offset_x = float(target_right_ee[0] - box_p[0])
+                    print(f"\r[BOX PLACE POS X] Hand X={target_right_ee[0]:.3f} (Rel Box: {place_offset_x:+.4f}m)        ", end="", flush=True)
+                else:
+                    offset_x = float(target_right_ee[0] - can_p[0])
+                    print(f"\r[CAN GRASP POS X] Hand X={target_right_ee[0]:.3f} (Rel Can: {offset_x:+.4f}m)        ", end="", flush=True)
             elif key in ['a', 'A']:
                 target_right_ee[1] += step_size
-                offset_y = float(target_right_ee[1] - can_p[1])
-                print(f"\r[POS Y (Left/Right)] Hand Y={target_right_ee[1]:.3f} (Rel Can: {offset_y:+.4f}m)        ", end="", flush=True)
+                if at_box_place:
+                    place_offset_y = float(target_right_ee[1] - box_p[1])
+                    print(f"\r[BOX PLACE POS Y] Hand Y={target_right_ee[1]:.3f} (Rel Box: {place_offset_y:+.4f}m)        ", end="", flush=True)
+                else:
+                    offset_y = float(target_right_ee[1] - can_p[1])
+                    print(f"\r[CAN GRASP POS Y] Hand Y={target_right_ee[1]:.3f} (Rel Can: {offset_y:+.4f}m)        ", end="", flush=True)
             elif key in ['d', 'D']:
                 target_right_ee[1] -= step_size
-                offset_y = float(target_right_ee[1] - can_p[1])
-                print(f"\r[POS Y (Left/Right)] Hand Y={target_right_ee[1]:.3f} (Rel Can: {offset_y:+.4f}m)        ", end="", flush=True)
+                if at_box_place:
+                    place_offset_y = float(target_right_ee[1] - box_p[1])
+                    print(f"\r[BOX PLACE POS Y] Hand Y={target_right_ee[1]:.3f} (Rel Box: {place_offset_y:+.4f}m)        ", end="", flush=True)
+                else:
+                    offset_y = float(target_right_ee[1] - can_p[1])
+                    print(f"\r[CAN GRASP POS Y] Hand Y={target_right_ee[1]:.3f} (Rel Can: {offset_y:+.4f}m)        ", end="", flush=True)
             elif key in ['q', 'Q']:
                 target_right_ee[2] += step_size
-                offset_z = float(target_right_ee[2] - can_p[2])
-                print(f"\r[POS Z (Up/Down)] Hand Z={target_right_ee[2]:.3f} (Rel Can: {offset_z:+.4f}m)           ", end="", flush=True)
+                if at_box_place:
+                    place_offset_z = float(target_right_ee[2] - box_p[2])
+                    print(f"\r[BOX PLACE POS Z] Hand Z={target_right_ee[2]:.3f} (Rel Box: {place_offset_z:+.4f}m)        ", end="", flush=True)
+                else:
+                    offset_z = float(target_right_ee[2] - can_p[2])
+                    print(f"\r[CAN GRASP POS Z] Hand Z={target_right_ee[2]:.3f} (Rel Can: {offset_z:+.4f}m)        ", end="", flush=True)
             elif key in ['e', 'E']:
                 target_right_ee[2] -= step_size
-                offset_z = float(target_right_ee[2] - can_p[2])
-                print(f"\r[POS Z (Up/Down)] Hand Z={target_right_ee[2]:.3f} (Rel Can: {offset_z:+.4f}m)           ", end="", flush=True)
+                if at_box_place:
+                    place_offset_z = float(target_right_ee[2] - box_p[2])
+                    print(f"\r[BOX PLACE POS Z] Hand Z={target_right_ee[2]:.3f} (Rel Box: {place_offset_z:+.4f}m)        ", end="", flush=True)
+                else:
+                    offset_z = float(target_right_ee[2] - can_p[2])
+                    print(f"\r[CAN GRASP POS Z] Hand Z={target_right_ee[2]:.3f} (Rel Can: {offset_z:+.4f}m)        ", end="", flush=True)
 
             # Orientation (Wrist Rotation) fine-tuning (3 degrees per tap)
             elif key in ['u', 'U', 'j', 'J', 'i', 'I', 'm', 'M', 'y', 'Y', 'n', 'N']:
