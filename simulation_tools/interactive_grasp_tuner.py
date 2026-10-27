@@ -66,6 +66,16 @@ except Exception as e:
     carb_input = None
     keyboard_sub = None
 
+def clear_pending_inputs():
+    """清空积压的按键事件（防止连续触发）"""
+    input_queue.clear()
+    while True:
+        rlist, _, _ = select.select([sys.stdin], [], [], 0)
+        if rlist:
+            sys.stdin.read(1)
+        else:
+            break
+
 def get_key_nonblocking():
     # 1. First check if any key was pressed inside the Isaac Sim 3D Viewport window
     if input_queue:
@@ -303,6 +313,56 @@ def main():
         target_right_ee[:3] = final_grasp_pos
         target_right_ee[3:7] = grasp_quat
         print(f"[APPROACH COMPLETED] 已就位: Offset X={offset_x:+.4f}, Y={offset_y:+.4f}, Z={offset_z:+.4f}")
+        clear_pending_inputs()
+
+    def move_to_box_place_two_stage(steps_transit=40, steps_lower=30):
+        """一键两段式平滑运动至纸箱内部下放位置：
+        第一阶段：手臂从当前位姿抬升/平移至纸箱正上方悬停点 (box_hover_pos)，并平滑过渡到放置手腕姿态
+        第二阶段：垂直下放进纸箱内部目标放置点 (place_pos)，手指保持闭合握持姿态，供用户微调放置偏置
+        """
+        nonlocal target_right_ee, at_can, at_box_place, current_hand_dof
+        at_can = False
+        at_box_place = True
+
+        current_box_p = env_u.plate.data.root_state_w[0, :3].cpu().numpy().copy()
+        place_quat = np.array([0.1210, 0.7840, -0.4920, 0.3600], dtype=np.float32)
+
+        # 悬停点与放置点计算
+        box_hover_pos = np.array([current_box_p[0] + place_offset_x, current_box_p[1] + place_offset_y, 1.280], dtype=np.float32)
+        final_place_pos = np.array([current_box_p[0] + place_offset_x, current_box_p[1] + place_offset_y, current_box_p[2] + place_offset_z], dtype=np.float32)
+
+        start_ee = target_right_ee.copy()
+        start_pos = start_ee[:3]
+        start_quat = start_ee[3:7]
+
+        # 保持握紧手势（如果是抓着可乐搬过去，保持握紧；如果空手过去，也保持握紧避免指尖刮碰）
+        hand_target = tuned_hand_grasp.copy()
+
+        print("\n[BOX MOVE] 阶段1: 平滑移至纸箱上方安全悬停点 (Z=1.280m)...")
+        for i in range(steps_transit):
+            alpha = (i + 1) / float(steps_transit)
+            smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
+            target_right_ee[:3] = start_pos + (box_hover_pos - start_pos) * smooth_alpha
+            target_right_ee[3:7] = quat_slerp(start_quat, place_quat, smooth_alpha)
+            current_hand_dof = hand_target
+            ik_step(env_u, left_ik, right_ik, l_w, r_w, l_r, r_r, left_ee_idle, target_right_ee, left_hand_idle, current_hand_dof, action)
+            env.step(action)
+
+        print("[BOX MOVE] 阶段2: 垂直下放进纸箱内部目标放置点...")
+        for i in range(steps_lower):
+            alpha = (i + 1) / float(steps_lower)
+            smooth_alpha = 0.5 * (1.0 - np.cos(alpha * np.pi))
+            target_right_ee[:3] = box_hover_pos + (final_place_pos - box_hover_pos) * smooth_alpha
+            target_right_ee[3:7] = place_quat
+            current_hand_dof = hand_target
+            ik_step(env_u, left_ik, right_ik, l_w, r_w, l_r, r_r, left_ee_idle, target_right_ee, left_hand_idle, current_hand_dof, action)
+            env.step(action)
+
+        target_right_ee[:3] = final_place_pos
+        target_right_ee[3:7] = place_quat
+        print(f"[BOX MOVE COMPLETED] 已就位于纸箱下放位点: Rel Box X={place_offset_x:+.4f}, Y={place_offset_y:+.4f}, Z={place_offset_z:+.4f}")
+        print("    👉 现在您可以直接按 [w/s/a/d/q/e] 微调纸箱放置偏置，按 [p] 保存配置！")
+        clear_pending_inputs()
 
     # -------------------------------------------------------------
     # 步骤单步与多阶段分步执行器 (Step-by-Step Trajectory Player)
@@ -415,20 +475,33 @@ def main():
             print(f"        👉 微调满意后按 [p] 即可自动将放置偏置保存至配置文件，按 [b] 执行释放阶段。")
         else:
             print(f"    --> [STAGE {stage_idx} 完毕] 当前位姿已就绪，可按 [b] 执行下一步，或按 [r] 从头重置。")
+        clear_pending_inputs()
 
     def execute_full_pick_and_place_test():
         """使用当前保存/调优出的位姿偏置、四元数和合手姿态，执行完整的抓取搬运至纸箱验证流程"""
-        nonlocal target_right_ee, current_hand_dof, aperture_ratio, at_can
+        nonlocal target_right_ee, current_hand_dof, aperture_ratio, at_can, stage_idx, step_can_attached, at_box_place
         print("\n\n" + "="*70)
         print(">>> [TEST START] 正在执行【一键完整抓取 -> 搬运 -> 放入纸箱 -> 复位】验证流程...")
         print("="*70)
 
-        # 1. 先复位全场环境，确保从最干净标准的初始状态开始
-        reset_all_including_robot()
+        # 1. 仅平稳复位机械臂到待机位，保留用户当前拖动/调整的物体（可乐、纸箱）位置！
+        stage_idx = 0
+        step_can_attached = False
+        at_box_place = False
+        at_can = False
+        target_right_ee = right_ee_home.copy()
+        aperture_ratio = 0.0
+        current_hand_dof = hand_full_open.copy()
 
-        # 2. 读取当前准确的物体世界坐标
+        # 机械臂平稳过渡回待机
+        for _ in range(15):
+            ik_step(env_u, left_ik, right_ik, l_w, r_w, l_r, r_r, left_ee_idle, right_ee_home, left_hand_idle, hand_full_open, action)
+            env.step(action)
+
+        # 2. 读取当前视口/世界中最新的物体实际坐标
         current_can_p = env_u.can.data.root_state_w[0, :3].cpu().numpy().copy()
         current_box_p = env_u.plate.data.root_state_w[0, :3].cpu().numpy().copy()
+        print(f"[TEST TARGET] 目标物体当前实际坐标: Can={np.round(current_can_p, 3)}, Box={np.round(current_box_p, 3)}")
 
         # 航点位姿定义 (与 step_next_stage 保持严格一致)
         lift_quat  = grasp_quat.copy()
@@ -557,29 +630,48 @@ def main():
         print(">>> [SUCCESS] 完整搬运测试已成功执行完毕！可乐已送入纸箱。")
         print("="*70 + "\n")
         at_can = False
+        at_box_place = False
+        clear_pending_inputs()
 
     def reset_all_including_robot():
         nonlocal target_right_ee, current_hand_dof, aperture_ratio, at_can, stage_idx, step_can_attached, at_box_place
         stage_idx = 0
         step_can_attached = False
         at_box_place = False
-        env_u.can.write_root_state_to_sim(can_default_root)
-        env_u.tray.write_root_state_to_sim(tray_default_root)
-        env_u.plate.write_root_state_to_sim(box_default_root)
-        env_u.robot.write_root_state_to_sim(robot_default_root)
-        env_u.robot.write_joint_state_to_sim(robot_default_joint_pos, robot_default_joint_vel)
         target_right_ee = right_ee_home.copy()
         aperture_ratio = 0.0
         current_hand_dof = hand_full_open.copy()
         at_can = False
+
+        # 1. 彻底复位物体刚体状态
+        env_u.can.write_root_state_to_sim(can_default_root)
+        env_u.tray.write_root_state_to_sim(tray_default_root)
+        env_u.plate.write_root_state_to_sim(box_default_root)
+        env_u.can.reset()
+        env_u.tray.reset()
+        env_u.plate.reset()
+
+        # 2. 彻底复位机器人位姿与关节速度、目标值，清除缓存
+        env_u.robot.write_root_state_to_sim(robot_default_root)
+        env_u.robot.write_joint_state_to_sim(robot_default_joint_pos, robot_default_joint_vel)
+        env_u.actions[:, :] = robot_default_joint_pos
+        if hasattr(env_u.robot, "set_joint_position_target"):
+            env_u.robot.set_joint_position_target(robot_default_joint_pos)
+        if hasattr(env_u.robot, "set_joint_velocity_target"):
+            env_u.robot.set_joint_velocity_target(robot_default_joint_vel)
+        env_u.robot.reset()
+
+        # 3. 复位 IK 控制器
         left_ik.reset()
         right_ik.reset()
+        action[:, :] = robot_default_joint_pos
 
         # Step physics settling steps so root states are immediately updated in PyTorch tensors
-        for _ in range(5):
+        for _ in range(15):
             ik_step(env_u, left_ik, right_ik, l_w, r_w, l_r, r_r, left_ee_idle, right_ee_home, left_hand_idle, hand_full_open, action)
             env.step(action)
 
+        clear_pending_inputs()
         print("\r[TOTAL RESET] Robot arm/hand and objects fully restored!               ", end="", flush=True)
 
     def record_and_save_parameters(can_p, tray_p, box_p, ee_p):
@@ -670,7 +762,8 @@ def main():
     print("即按即动（无需敲回车）：")
     print("  [r]       : 一键全量复位（机械臂、灵巧手、可乐、tray盘、纸箱瞬间回初始位）")
     print("  [0] / [z] : 一键重置偏置（将 X/Y/Z 偏移清零并恢复默认基准姿态，调错回不去时使用）")
-    print("  [g]       : 机械手两段式平滑接近可乐（后方12cm对正 -> 沿中轴直线推入）")
+    print("  [g]       : 机械手两段式平滑接近可乐（后方12cm对正 -> 沿中轴直线推入，微调抓取偏置）")
+    print("  [f]       : 机械手一键运动至纸箱内部下放位（悬停过渡 -> 垂直下放，微调纸箱放置偏置）")
     print("  [h]       : 机械手收回待机站姿")
     print("  [l]       : 垂直抬升 15cm（测试抓起是否牢固、是否滑脱）")
     print("  [k]       : 垂直下降 15cm")
@@ -689,6 +782,10 @@ def main():
     print("  [y] / [n] : 手腕航向 Yaw   +/- 3° (调整手掌偏航旋转、掌心正对罐身)")
     print("  -------------------- 参数记录与自动保存 ----------------------------")
     print("  [p]             : 打印并【自动保存全阶段参数至 tuned_grasp_config.json】")
+    print("  -------------------- 测试可乐位置泛化性 (无需用鼠标拖动) -----------")
+    print("  [1] / [2]       : 可乐前后移动 +/- 20mm")
+    print("  [3] / [4]       : 可乐左右移动 +/- 20mm")
+    print("  [5]             : 在托盘范围内随机刷新可乐位置 (+/- 40mm 均匀扰动)")
     print("  -------------------- 调优效果一键与单步验证 --------------------------")
     print("  [b] / [ENTER]   : 【从头逐步步进】按一次推进一个完整阶段 (Stage 1 -> Stage 10)")
     print("  [t] / [SPACE]   : 【一键全流程验证】自动连续执行整套抓放任务")
@@ -729,8 +826,39 @@ def main():
                 print(f"\n[RESET OFFSET] 偏置已恢复初始默认值: 抓取(Can) X={offset_x:+.4f}, Y={offset_y:+.4f}, Z={offset_z:+.4f} | 放置(Box) X={place_offset_x:+.4f}, Y={place_offset_y:+.4f}, Z={place_offset_z:+.4f}\n")
             elif key in ['g', 'G']:
                 approach_can_two_stage()
+            elif key in ['f', 'F']:
+                move_to_box_place_two_stage()
+            # 物体位置交互微调与随机化测试 (Test Generalization)
+            elif key in ['1', '2', '3', '4', '5']:
+                can_state = env_u.can.data.root_state_w.clone()
+                if key == '1': # 可乐前移 2cm
+                    can_state[0, 0] += 0.02
+                    print(f"\n[CAN MOVE] 可乐向前移动 +2cm -> X={can_state[0, 0]:.3f}, Y={can_state[0, 1]:.3f}")
+                elif key == '2': # 可乐后移 2cm
+                    can_state[0, 0] -= 0.02
+                    print(f"\n[CAN MOVE] 可乐向后移动 -2cm -> X={can_state[0, 0]:.3f}, Y={can_state[0, 1]:.3f}")
+                elif key == '3': # 可乐左移 2cm
+                    can_state[0, 1] += 0.02
+                    print(f"\n[CAN MOVE] 可乐向左移动 +2cm -> X={can_state[0, 0]:.3f}, Y={can_state[0, 1]:.3f}")
+                elif key == '4': # 可乐右移 2cm
+                    can_state[0, 1] -= 0.02
+                    print(f"\n[CAN MOVE] 可乐向右移动 -2cm -> X={can_state[0, 0]:.3f}, Y={can_state[0, 1]:.3f}")
+                elif key == '5': # 在盘子上随机摆放 (+/- 4cm 均匀随机)
+                    rand_dx = float(np.random.uniform(-0.04, 0.04))
+                    rand_dy = float(np.random.uniform(-0.04, 0.04))
+                    can_state[0, 0] = can_default_root[0, 0] + rand_dx
+                    can_state[0, 1] = can_default_root[0, 1] + rand_dy
+                    print(f"\n[CAN RANDOMIZE] 可乐随机刷新位置 -> X={can_state[0, 0]:.3f} (Δ={rand_dx:+.3f}m), Y={can_state[0, 1]:.3f} (Δ={rand_dy:+.3f}m)")
+
+                can_state[0, 7:13] = 0.0 # 消除瞬时线速度与角速度
+                env_u.can.write_root_state_to_sim(can_state)
+                env_u.can.reset()
+                for _ in range(5):
+                    env.step(action)
+                print("    👉 现在您可以直接按 [g] 飞往新抓取位，或按 [t]/[SPACE] 测试一键全流程搬运！\n")
             elif key in ['h', 'H']:
                 at_can = False
+                at_box_place = False
                 target_right_ee = right_ee_home.copy()
                 print("\r[ACTION] Returning to Home stance...                                   ", end="", flush=True)
             elif key in ['l', 'L']:
