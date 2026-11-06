@@ -61,8 +61,9 @@ parser.add_argument("--additional_label", type=str, default=None, help="addition
 # append AppLauncher cli args
 AppLauncher.add_app_launcher_args(parser)
 
-# launch omniverse app
-app_launcher = AppLauncher(enable_cameras=True, device="cuda", headless=True)
+# parse args before launching app
+args_cli, _ = parser.parse_known_args()
+app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
 
 import transformers
@@ -97,7 +98,7 @@ from human_plan.vila_eval.utils.load_model import load_model_eval
 
 def main():
 
-    model_args, data_args, training_args, task_args = parser.parse_args_into_dataclasses()
+    model_args, data_args, training_args, task_args, remaining = parser.parse_args_into_dataclasses(return_remaining_strings=True)
 
     model, tokenizer, model_args, data_args, training_args = load_model_eval(
       model_args, data_args, training_args
@@ -279,17 +280,18 @@ def main():
             )
             env_results = env.step(action)
             rgb_obs = env_results[0]["fixed_rgb"][0].cpu().numpy()[:, :, :]
-            h, w = rgb_obs.shape[:2]
-            aspect_original = w / h
-            aspect_target = 384 / 384 # 1.0
-            if aspect_original > aspect_target:
-                new_w = int(h * aspect_target)
-                crop_x = (w - new_w) // 2
-                rgb_obs = rgb_obs[:, crop_x:crop_x+new_w]
-            else:
-                new_h = int(w / aspect_target)
-                crop_y = (h - new_h) // 2
-                rgb_obs = rgb_obs[crop_y:crop_y+new_h, :]
+            # Aspect ratio crop (commented out for official benchmark evaluation)
+            # h, w = rgb_obs.shape[:2]
+            # aspect_original = w / h
+            # aspect_target = 384 / 384 # 1.0
+            # if aspect_original > aspect_target:
+            #     new_w = int(h * aspect_target)
+            #     crop_x = (w - new_w) // 2
+            #     rgb_obs = rgb_obs[:, crop_x:crop_x+new_w]
+            # else:
+            #     new_h = int(w / aspect_target)
+            #     crop_y = (h - new_h) // 2
+            #     rgb_obs = rgb_obs[crop_y:crop_y+new_h, :]
             rgb_obs = cv2.resize(rgb_obs, (384, 384))
         rgb_obs_hist.append(rgb_obs)
         count = padding
@@ -315,17 +317,18 @@ def main():
             input_hand_dof=data_args.input_hand_dof
           )
 
-          h, w = rgb_obs.shape[:2]
-          aspect_original = w / h
-          aspect_target = 384 / 384 # 1.0
-          if aspect_original > aspect_target:
-              new_w = int(h * aspect_target)
-              crop_x = (w - new_w) // 2
-              rgb_obs = rgb_obs[:, crop_x:crop_x+new_w]
-          else:
-              new_h = int(w / aspect_target)
-              crop_y = (h - new_h) // 2
-              rgb_obs = rgb_obs[crop_y:crop_y+new_h, :]
+          # Aspect ratio crop (commented out for official benchmark evaluation)
+          # h, w = rgb_obs.shape[:2]
+          # aspect_original = w / h
+          # aspect_target = 384 / 384 # 1.0
+          # if aspect_original > aspect_target:
+          #     new_w = int(h * aspect_target)
+          #     crop_x = (w - new_w) // 2
+          #     rgb_obs = rgb_obs[:, crop_x:crop_x+new_w]
+          # else:
+          #     new_h = int(w / aspect_target)
+          #     crop_y = (h - new_h) // 2
+          #     rgb_obs = rgb_obs[crop_y:crop_y+new_h, :]
           rgb_obs = cv2.resize(rgb_obs, (384, 384))
           rgb_obs_hist.append(rgb_obs)
 
@@ -355,9 +358,6 @@ def main():
             print(f"DEBUG pred_3d: {action_dict.get('pred_3d')}")
             print(f"DEBUG pred_hand (right): {action_dict.get('right_qpos_multi_step')}")
             print(f"========================================================")
-            if i == 5:
-                print("DEBUG: Early exit reached. Exiting gracefully.")
-                import sys; sys.exit(0)
 
           from human_plan.ego_bench_eval.utils import smooth_action, repeat_action
           action_hist_right_ee.append(
@@ -389,7 +389,8 @@ def main():
             hist_len, task_args.hand_smooth_weight, action_hist_right_hand
           )
 
-          # if load_name == "Stack-Can":
+          # Pure model policy output without hardcoded offset/scaling patches
+          # if task_name == "Copy-Stack-Can":
           #     action_right_hand = action_right_hand * 2.5
           #     
           #     # Shift hand forward (+X) to reach deeper and wrap around the bottle

@@ -435,6 +435,7 @@ def register_datasets_mixtures():
     for dataset_name, root_path, data_version, scale in [
         # ("otv_sim_fixed_set", "otv_isaaclab_hf_fixed_set", "FIXED_SET", 50),
         ("otv_sim_fixed_set", "EgoVLA_SIM_Processed", "FIXED_SET_MIX", 50),
+        ("otv_sim_fixed_set", "processed_data_otv_stack_can", "STACK_CAN_MIX", 50),
     ]:
         for set_name in ["train"]:
             print(f"{dataset_name}_{data_version}_{set_name}")
@@ -604,3 +605,28 @@ def register_datasets_mixtures():
         data_skip=1
     )
     add_dataset(egodex_overfit_dataset)
+
+    boden_merged_dataset = Dataset(
+        dataset_name="boden_merged_train",
+        dataset_type="otv_sim",
+        image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
+        stats_path=f"{DATA_ROOT}/ha_dataset/stats",
+        data_path=f"{DATA_ROOT}/boden_dataset_egovla_hf_merged",
+        image_path=f"{DATA_ROOT}/boden_dataset_egovla_hf_merged",
+        description="Boden Merged Dataset Train",
+        data_skip=1
+    )
+    add_dataset(boden_merged_dataset)
+
+    boden_merged_eval_dataset = Dataset(
+        dataset_name="boden_merged_eval_sub100",
+        dataset_type="otv_sim",
+        image_mapping_path=f"{DATA_ROOT}/ha_dataset/hf_images_v2_mapping.pkl",
+        stats_path=f"{DATA_ROOT}/ha_dataset/stats",
+        data_path=f"{DATA_ROOT}/boden_dataset_egovla_hf_merged",
+        image_path=f"{DATA_ROOT}/boden_dataset_egovla_hf_merged",
+        description="Boden Merged Dataset Eval Sub100",
+        data_skip=100
+    )
+    add_dataset(boden_merged_eval_dataset)
+

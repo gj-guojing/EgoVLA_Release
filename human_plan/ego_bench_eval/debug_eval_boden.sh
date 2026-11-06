@@ -9,7 +9,7 @@ SAVE_FRAMES=$8
 PROJ_TRAJS=$9
 HAND_SMOOTH_WEIGHT=${10}
 video_saving_path=${11}
-additional_label=${12}
+additional_label=${12:-default}
 use_per_step_instruction=${13}
 
 
@@ -22,9 +22,9 @@ OUTPUT_DIR=$LOG_ROOT/$RUN_NAME
 bs=16
 n_node=1
 
-exp_id=boden_full_overfit_b4-1
-checkpoint_xxx="checkpoints/$exp_id/checkpoint-13750"
-echo $checkpoint_xxx
+exp_id=${EXP_ID:-boden_h20_exp5_relative_frozen_llm}
+checkpoint_xxx="checkpoints/$exp_id"
+echo "Evaluating checkpoint: $checkpoint_xxx"
 
 # deepspeed human_plan/train/train_vla_finetune_llava.py \
 python human_plan/ego_bench_eval/debug_ik_agent.py \
@@ -117,4 +117,6 @@ python human_plan/ego_bench_eval/debug_ik_agent.py \
     --project_trajs $PROJ_TRAJS \
     --hand_smooth_weight $HAND_SMOOTH_WEIGHT \
     --video_saving_path $video_saving_path \
-    --additional_label $additional_label 
+    --additional_label $additional_label \
+    --enable_cameras \
+    "$@"

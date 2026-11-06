@@ -724,12 +724,11 @@ class LLaVATrainer(Trainer):
         )
 
     def _inner_training_loop(self, batch_size: Optional[int] = None, *args, **kwargs):
-        # NOTE(zhijianl): In the latest transformers, if the batch size in the training arguments differs from
-        # the one in the training state, the batch size from the state is used by default. This can be
-        # problematic when resuming with different batch sizes or gradient accumulation steps. To prevent this,
-        # we enforce using the batch size specified in the training arguments.
+        print("DEBUG IN LLAVA TRAINER _INNER_TRAINING_LOOP START", flush=True)
         batch_size = self.args.train_batch_size
-        return super()._inner_training_loop(batch_size, *args, **kwargs)
+        res = super()._inner_training_loop(batch_size, *args, **kwargs)
+        print("DEBUG IN LLAVA TRAINER _INNER_TRAINING_LOOP END", flush=True)
+        return res
 
     def create_optimizer(self):
         """
@@ -887,7 +886,7 @@ class LLaVATrainer(Trainer):
         if self.args.should_save:
             return self.model.save_pretrained(output_dir, state_dict=state_dict)
 
-    def log(self, logs: Dict[str, float]) -> None:
+    def log(self, logs: Dict[str, float], *args, **kwargs) -> None:
         """
         Log `logs` on the various objects watching training.
 

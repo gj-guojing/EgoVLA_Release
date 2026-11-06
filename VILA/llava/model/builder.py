@@ -114,7 +114,7 @@ def load_pretrained_model(
             config = AutoConfig.from_pretrained(model_path)
             config.resume_path = model_path
             prepare_config_for_eval(config, kwargs)
-            model = LlavaLlamaModel(config=config, low_cpu_mem_usage=True, **kwargs)
+            model = LlavaLlamaModel.from_pretrained(model_path, config=config, low_cpu_mem_usage=True, **kwargs)
             tokenizer = model.tokenizer
     else:
         # Load language model

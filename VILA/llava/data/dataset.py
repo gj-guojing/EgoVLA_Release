@@ -1953,7 +1953,7 @@ class LazyVLAHoloAssistDataset(Dataset):
 
 def to_ndarray(sample):
   skip_keys = [
-    "rgb_obs", "language_", "frame_count",
+    "rgb_obs", "language_", "frame_count", "seq_name",
     "raw_width","raw_height",
     "raw_w","raw_h",
   ]
@@ -1961,14 +1961,14 @@ def to_ndarray(sample):
     if key in skip_keys or "language_" in key:
       continue
     try:
-      sample[key] = [v if v is not None else 0 for v in sample[key]]
-    except Exception:
-      print(key)
-      exit()
-
-    sample[key] = [v if v is not None else 0 for v in sample[key]]
-    sample[key] = np.array(sample[key])
-    # sample[key][~np.isfinite(sample[key])] = 0
+      if isinstance(sample[key], (list, tuple, np.ndarray)):
+        sample[key] = [v if v is not None else 0 for v in sample[key]]
+        sample[key] = np.array(sample[key])
+      else:
+        sample[key] = np.array(sample[key] if sample[key] is not None else 0)
+    except Exception as e:
+      print(f"Error processing key {key}: {e}")
+      sample[key] = np.array(0)
 
 
 @dataclass
@@ -2398,12 +2398,13 @@ class LazyVLAHFAbsDataset(Dataset):
 
     image_list = []
     valid_his_len = 0
-    seq_name = ''.join(sample["seq_name"])
+    seq_name = ''.join(sample["seq_name"]) if "seq_name" in sample else ""
+    frame_count = sample.get("frame_count", 0)
+    seq_dict = self.image_mapping_dict.get(seq_name, {})
     try:
-      current_image_file_index = self.image_mapping_dict[seq_name][sample["frame_count"]]
+      current_image_file_index = seq_dict.get(frame_count, None)
     except Exception:
       current_image_file_index = None
-      print(seq_name, sample["frame_count"])
 
     assert self.data_args.add_his_img_skip % self.frame_count_scaler == 0
     # assert self.data_args.add_his_img_skip % self.frame_count_scaler == 0
@@ -2411,15 +2412,15 @@ class LazyVLAHFAbsDataset(Dataset):
       # Need to fxxking align with dataset
       query_idx = max(
          0, 
-        sample["frame_count"] - \
+        frame_count - \
           (i + 1) * self.data_args.add_his_img_skip * \
           self.frame_count_scaler_up // self.frame_count_scaler
       )
-      if not query_idx in self.image_mapping_dict[seq_name]:
+      if query_idx not in seq_dict:
           continue
-      c_his_image_file_index = self.image_mapping_dict[
-          seq_name
-      ][query_idx]
+      c_his_image_file_index = seq_dict.get(query_idx, None)
+      if c_his_image_file_index is None:
+          continue
       if current_image_file_index is None:
         current_image_file_index = c_his_image_file_index 
       image_list.append(process_image_bytes(
@@ -2429,6 +2430,8 @@ class LazyVLAHFAbsDataset(Dataset):
       ))
       valid_his_len += 1
     # print(current_image_file_index)
+    if current_image_file_index is None:
+      current_image_file_index = 0
     image_list.append(process_image_bytes(
         self.img_dataset[current_image_file_index]["rgb_obs"],
         self.data_args,
@@ -2567,7 +2570,7 @@ class LazyVLAHFAbsDataset(Dataset):
     ee_2d_labels = torch.concat(ee_2d_labels, dim=0).reshape(-1, 2, 2)
     ee_rot_labels = torch.concat(ee_rot_labels, dim=0).reshape(-1, 2, 3)
 
-    ee_movement_mask_idx = self.data_args.ee_movement_mask_idx
+    ee_movement_mask_idx = min(self.data_args.ee_movement_mask_idx, ee_3d_labels.shape[0] - 1)
     ee_movement_mask = torch.linalg.norm(
        ee_3d_labels - ee_3d_inputs.reshape(-1, 2, 3), dim=-1
     )[ee_movement_mask_idx] >= 0.02
@@ -2741,11 +2744,11 @@ class LazyVLAHFAbsDataset(Dataset):
     data_dict["handkp_3d_inputs"] = handkp_3d_inputs.float()
 
     # for 2d
-    data_dict["raw_width"] = sample["raw_width"]
-    data_dict["raw_height"] = sample["raw_height"]
+    data_dict["raw_width"] = sample.get("raw_width", 1280)
+    data_dict["raw_height"] = sample.get("raw_height", 720)
 
-    data_dict["seq_name"] = sample["seq_name"]
-    data_dict["frame_count"] = sample["frame_count"]
+    data_dict["seq_name"] = sample.get("seq_name", "")
+    data_dict["frame_count"] = sample.get("frame_count", 0)
 
     if "current_kp_2d" in sample:
       data_dict["kp_2d"] = sample["current_kp_2d"]

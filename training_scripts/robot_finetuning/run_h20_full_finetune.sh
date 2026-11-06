@@ -13,20 +13,21 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export WANDB_PROJECT=ego_manip_release
 
 CHECKPOINTS_ROOT=./checkpoints
-# 我们给这次最终的完美训练起一个霸气的名字
-RUN_NAME=boden_h20_full_finetune_perfect
+# 我们给这次训练起一个清晰的名字
+RUN_NAME=boden_h20_exp4_relative_full_finetune
 
 OUTPUT_DIR=$CHECKPOINTS_ROOT/$RUN_NAME
-PRETRAINED_MODELS=./pretrained_models
+PRETRAINED_MODELS=./checkpoints
 
-# 根据您云服务器的 2 张 H20 显卡，将 nproc_per_node 改为 2
-torchrun --nnodes=$n_node --nproc_per_node=2 --master_port=25001 \
+NUM_GPUS=$(nvidia-smi -L | wc -l)
+
+torchrun --nnodes=$n_node --nproc_per_node=$NUM_GPUS --master_port=25001 \
     human_plan/vila_train/train_mem.py \
     --deepspeed VILA/scripts/zero3.json \
     --model_name_or_path $PRETRAINED_MODELS/vila-qwen2-vl-1.5b-instruct-sft-20240830191953 \
     --version qwen2 \
     --vision_tower google/siglip-so400m-patch14-384 \
-    --data_mixture otv_sim_fixed_set_FIXED_SET_MIX_train \
+    --data_mixture boden_merged_train \
     --mm_vision_select_feature cls_patch \
     --mm_projector mlp_downsample \
     --tune_vision_tower True \
@@ -39,12 +40,12 @@ torchrun --nnodes=$n_node --nproc_per_node=2 --master_port=25001 \
     --bf16 True \
     --group_by_modality_length False \
     --output_dir $OUTPUT_DIR \
-    --num_train_epochs 100 \
+    --num_train_epochs 5 \
     --per_device_train_batch_size $bs \
     --per_device_eval_batch_size 4 \
     --eval_accumulation_steps 1 \
     --gradient_accumulation_steps 1 \
-    --eval_data_mixture otv_sim_fixed_set_FIXED_SET_MIX_train_sub50 \
+    --eval_data_mixture boden_merged_eval_sub100 \
     --evaluation_strategy "steps" \
     --eval_steps 250 \
     --save_strategy "steps" \
@@ -53,7 +54,7 @@ torchrun --nnodes=$n_node --nproc_per_node=2 --master_port=25001 \
     --learning_rate 2e-5 \
     --weight_decay 0. \
     --warmup_ratio 0.03 \
-    --lr_scheduler_type "constant" \
+    --lr_scheduler_type "cosine" \
     --logging_steps 1 \
     --model_max_length 4096 \
     --gradient_checkpointing True \
@@ -99,4 +100,5 @@ torchrun --nnodes=$n_node --nproc_per_node=2 --master_port=25001 \
     --use_mano True \
     --sep_proprio True \
     --sep_query_token True \
+    --ee_movement_mask_idx 29 \
     --loss_use_l1 True

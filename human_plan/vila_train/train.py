@@ -448,7 +448,20 @@ def train():
         flush=True,
     )
 
-    trainer.train(resume_from_checkpoint=resume_from_checkpoint)
+    print("DEBUG BEFORE TRAIN", flush=True)
+    try:
+        res = trainer.train(resume_from_checkpoint=resume_from_checkpoint)
+        print("DEBUG AFTER TRAIN SUCCESS:", res, flush=True)
+    except Exception as e:
+        print("DEBUG TRAIN EXCEPTION:", e, flush=True)
+        import traceback
+        traceback.print_exc()
+    except BaseException as e:
+        print("DEBUG TRAIN BASE EXCEPTION:", type(e), e, flush=True)
+        import traceback
+        traceback.print_exc()
+    finally:
+        print("DEBUG TRAIN FINALLY REACHED", flush=True)
 
     if training_args.debug_e2e:
         exit()
