@@ -57,6 +57,7 @@ LANGUAGE_MAPPING = {
   "Open-Laptop": "open the laptop",
   "Copy-Stack-Can": "Put the coke from the tray into the box.",
   "Copy-Insert-Cans": "Put the coke from the tray into the box.",
+  "Scan-LCD-Panel": "Pick up the barcode scanner with the right hand, scan the back of the LCD panel, and place it back on the table.",
 }
 
 LANGUAGE_MAPPING_CATEGORY = {
@@ -67,6 +68,7 @@ LANGUAGE_MAPPING_CATEGORY = {
   "Flip-Mug": 0,
   "Stack-Can": 0,
   "Open-Laptop": 0,
+  "Scan-LCD-Panel": 0,
   "Sort-Cans": 1,
   "Unload-Cans": 1,
   "Insert-Cans": 1,

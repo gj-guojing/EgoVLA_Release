@@ -1,0 +1,24 @@
+Task: Close-Drawer, Room Idx: 1, Table Idx: 1, Episode Label: episode_17.hdf5, Trial Label: 0, Result: False 
+success: 0.0 reach_success: 1.0 move_door_success: 1.0 
+Task: Open-Drawer, Room Idx: 1, Table Idx: 1, Episode Label: episode_35.hdf5, Trial Label: 0, Result: False 
+success: 0.0 reach_success: 0.0 move_door_success: 0.0 
+Task: Push-Box, Room Idx: 1, Table Idx: 1, Episode Label: episode_50.hdf5, Trial Label: 0, Result: False 
+success: 0 reach_success: 0.0 
+Task: Open-Laptop, Room Idx: 1, Table Idx: 1, Episode Label: episode_8.hdf5, Trial Label: 0, Result: False 
+success: 0.0 move_lid_success: 1.0 
+Task: Pour-Balls, Room Idx: 1, Table Idx: 1, Episode Label: episode_55.hdf5, Trial Label: 0, Result: False 
+success: 0 reach_bottle_success: 0 lift_success: 0 
+Task: Flip-Mug, Room Idx: 1, Table Idx: 1, Episode Label: episode_49.hdf5, Trial Label: 0, Result: False 
+success: 0 reach_success: 1 
+Task: Stack-Can, Room Idx: 1, Table Idx: 1, Episode Label: episode_55.hdf5, Trial Label: 0, Result: False 
+success: 0.0 place_success: 0.0 
+Task: Sort-Cans, Room Idx: 1, Table Idx: 1, Episode Label: episode_1.hdf5, Trial Label: 0, Result: False 
+success: 0.0 reach_success: 3.0 lift_success: 1.0 sort_success: 0.0 
+Task: Insert-Cans, Room Idx: 1, Table Idx: 1, Episode Label: episode_56.hdf5, Trial Label: 0, Result: False 
+success: 0 reach_success: 0.0 lift_success: 0.0 insert_success: 0.0 
+Task: Unload-Cans, Room Idx: 1, Table Idx: 1, Episode Label: episode_47.hdf5, Trial Label: 0, Result: False 
+success: 0 reach_success: 0.0 lift_success: 0.0 unload_success: 0.0 
+Task: Insert-And-Unload-Cans, Room Idx: 1, Table Idx: 1, Episode Label: episode_98.hdf5, Trial Label: 0, Result: False 
+success: 0 reach_success: 0.0 lift_success: 0.0 insert_success: 0.0 unload_success: 0.0 
+Task: Stack-Can-Into-Drawer, Room Idx: 1, Table Idx: 1, Episode Label: episode_28.hdf5, Trial Label: 0, Result: False 
+success: 0 reach_drawer_success: 0.0 reach_can_success: 0.0 lift_success: 0.0 

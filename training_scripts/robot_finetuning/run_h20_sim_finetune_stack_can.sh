@@ -1,34 +1,29 @@
 #!/bin/bash
 set -e
 
-# Evaluation script for Copy-Stack-Can (Tray to Box) on Finetuned Model
-# Task: Humanoid-Copy-Stack-Can-v0
-# Scene: Custom industrial warehouse scene with tray & cardboard box
+n_node=1
+bs=1
 
-export PYTHONPATH=/home/guojing/GitRepo/EgoVLA_Release:/home/guojing/GitRepo/Ego_Humanoid_Manipulation_Benchmark/source/extensions/humanoid.tasks:$PYTHONPATH
+echo "number of nodes:" $n_node
+echo "per device batch size:" $bs
 
-MODEL_PATH="${1:-checkpoints/copy_stack_can_finetune_from_ckpt6720/checkpoint-1500}"
-CKPT_NAME=$(basename "$MODEL_PATH")
-TASK="Humanoid-Copy-Stack-Can-v0"
-ROOM_IDX=1
-TABLE_IDX=1
-SMOOTH_WEIGHT=0.2
-HAND_SMOOTH_WEIGHT=0.8
-NUM_EPISODES=10
-NUM_TRIALS=1
-RESULT_SAVING_PATH="./results_copy_stack_can_${CKPT_NAME}_10eval.txt"
-SAVE_FRAMES=0
-PROJ_TRAJS=1
-VIDEO_SAVING_PATH="./video_output"
-ADDITIONAL_LABEL="copy_stack_can_${CKPT_NAME}_10eval"
+export CUDA_VISIBLE_DEVICES=0
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export WANDB_MODE=disabled
 
-# Clear any previous results file
-rm -f $RESULT_SAVING_PATH
+CHECKPOINTS_ROOT=./checkpoints
+RUN_NAME=otv_sim_h20_finetune_stack_can
+OUTPUT_DIR=$CHECKPOINTS_ROOT/$RUN_NAME
+PRETRAINED_MODEL=$CHECKPOINTS_ROOT/mix4data-30hz-transv2update2-fingertip-20e-hdof5-3d200-rot5-lr1e-4-h5p30f1skip6-b4-1
 
-/home/guojing/miniconda3/envs/vila/bin/python human_plan/ego_bench_eval/debug_ik_agent.py \
-    --model_name_or_path $MODEL_PATH \
+mkdir -p $OUTPUT_DIR
+
+/mnt/data2/myminiconda/envs/llava/bin/torchrun --nnodes=$n_node --nproc_per_node=1 --master_port=25088 \
+    human_plan/vila_train/train_mem.py \
+    --deepspeed VILA/scripts/zero3.json \
+    --model_name_or_path $PRETRAINED_MODEL \
     --version qwen2 \
-    --vision_tower google/siglip-so400m-patch14-384 \
+    --vision_tower $PRETRAINED_MODEL/vision_tower \
     --data_mixture otv_sim_fixed_set_STACK_CAN_MIX_train \
     --mm_vision_select_feature cls_patch \
     --mm_projector mlp_downsample \
@@ -41,28 +36,29 @@ rm -f $RESULT_SAVING_PATH
     --image_aspect_ratio resize \
     --bf16 True \
     --group_by_modality_length False \
-    --output_dir logs/copy_stack_can_eval_temp \
-    --num_train_epochs 20 \
-    --per_device_train_batch_size 8 \
+    --output_dir $OUTPUT_DIR \
+    --max_steps 100 \
+    --num_train_epochs 5 \
+    --per_device_train_batch_size $bs \
     --per_device_eval_batch_size 1 \
     --eval_accumulation_steps 1 \
-    --gradient_accumulation_steps 1 \
+    --gradient_accumulation_steps 2 \
     --eval_data_mixture otv_sim_fixed_set_STACK_CAN_MIX_train_sub50 \
     --evaluation_strategy "no" \
     --save_strategy "steps" \
-    --save_steps 250 \
-    --save_total_limit 2 \
-    --learning_rate 1e-5 \
+    --save_steps 50 \
+    --save_total_limit 3 \
+    --learning_rate 2e-5 \
     --weight_decay 0. \
     --warmup_ratio 0.03 \
-    --lr_scheduler_type "constant" \
+    --lr_scheduler_type "cosine" \
     --logging_steps 1 \
     --model_max_length 4096 \
     --gradient_checkpointing True \
-    --dataloader_num_workers 4 \
+    --dataloader_num_workers 0 \
     --lazy_preprocess True \
     --report_to none \
-    --run_name copy_stack_can_eval \
+    --run_name $RUN_NAME \
     --future_index 1 \
     --predict_future_step 30 \
     --max_action 1 \
@@ -88,7 +84,7 @@ rm -f $RESULT_SAVING_PATH
     --next_token_loss_coeff 0.0 \
     --traj_action_output_ee_2d_dim 0 \
     --traj_action_output_ee_dim 6 \
-    --traj_action_output_hand_dim 30 \
+    --traj_action_output_hand_dim 30  \
     --traj_action_output_ee_rot_dim 12 \
     --ee_rot_representation rot6d \
     --correct_transformation True \
@@ -101,18 +97,5 @@ rm -f $RESULT_SAVING_PATH
     --use_mano True \
     --sep_proprio True \
     --sep_query_token True \
-    --loss_use_l1 True \
-    --task $TASK \
-    --room_idx $ROOM_IDX \
-    --table_idx $TABLE_IDX \
-    --smooth_weight $SMOOTH_WEIGHT \
-    --num_episodes $NUM_EPISODES \
-    --num_trials $NUM_TRIALS \
-    --result_saving_path $RESULT_SAVING_PATH \
-    --save_frames $SAVE_FRAMES \
-    --project_trajs $PROJ_TRAJS \
-    --hand_smooth_weight $HAND_SMOOTH_WEIGHT \
-    --video_saving_path $VIDEO_SAVING_PATH \
-    --additional_label $ADDITIONAL_LABEL \
-    --enable_cameras \
-    --headless
+    --ee_movement_mask_idx 29 \
+    --loss_use_l1 True

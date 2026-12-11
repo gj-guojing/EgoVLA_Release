@@ -1,68 +1,59 @@
 #!/bin/bash
 n_node=1
-bs=4
+bs=1
 
+echo "number of nodes:" $n_node
+echo "per device batch size:" $bs
+
+export CUDA_VISIBLE_DEVICES=1
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export WANDB_MODE=offline
-
 export WANDB_PROJECT=ego_manip_release
 
-LOG_ROOT=logs
-CHECKPOINTS_ROOT=checkpoints
-
-RUN_NAME=mix4data-30hz-transv2update2-fingertip-20e-hdof5-3d200-rot5-lr1e-4-h5p30f1skip6-b$bs-$n_node
-
-
+CHECKPOINTS_ROOT=./checkpoints
+RUN_NAME=otv_sim_h20_finetune_close_drawer
 OUTPUT_DIR=$CHECKPOINTS_ROOT/$RUN_NAME
-PRETRAINED_MODELS=checkpoints
+PRETRAINED_MODEL=$CHECKPOINTS_ROOT/mix4data-30hz-transv2update2-fingertip-20e-hdof5-3d200-rot5-lr1e-4-h5p30f1skip6-b4-1
 
-MASTER_ADDR=${MASTER_ADDR:-"127.0.0.1"}
-SLURM_PROCID=${SLURM_PROCID:-0}
-NUM_GPUS=$(nvidia-smi -L | wc -l)
-
-torchrun --nnodes=$n_node --nproc_per_node=$NUM_GPUS --master_port=25001 \
-    --master_addr $MASTER_ADDR --node_rank=$SLURM_PROCID \
+/mnt/data2/myminiconda/envs/llava/bin/torchrun --nnodes=$n_node --nproc_per_node=1 --master_port=25001 \
     human_plan/vila_train/train_mem.py \
     --deepspeed VILA/scripts/zero3.json \
-    --model_name_or_path $PRETRAINED_MODELS/vila-qwen2-vl-1.5b-instruct-sft-20240830191953 \
+    --model_name_or_path $PRETRAINED_MODEL \
     --version qwen2 \
-    --vision_tower google/siglip-so400m-patch14-384 \
-    --data_mixture egodex_overfit  \
+    --vision_tower $PRETRAINED_MODEL/vision_tower \
+    --data_mixture otv_sim_fixed_set_FIXED_SET_MIX_train \
     --mm_vision_select_feature cls_patch \
     --mm_projector mlp_downsample \
     --tune_vision_tower True \
     --tune_mm_projector True \
-    --tune_language_model True \
+    --tune_language_model False \
     --mm_vision_select_layer -2 \
     --mm_use_im_start_end False \
     --mm_use_im_patch_token False \
     --image_aspect_ratio resize \
     --bf16 True \
-    --fp16 False \
     --group_by_modality_length False \
     --output_dir $OUTPUT_DIR \
-    --num_train_epochs 1 \
-    --max_steps 100 \
+    --num_train_epochs 5 \
     --per_device_train_batch_size $bs \
-    --per_device_eval_batch_size 4 \
+    --per_device_eval_batch_size 1 \
     --eval_accumulation_steps 1 \
-    --gradient_accumulation_steps 1 \
-    --eval_data_mixture egodex_overfit \
-    --evaluation_strategy "steps" \
-    --eval_steps 100 \
+    --gradient_accumulation_steps 2 \
+    --eval_data_mixture otv_sim_fixed_set_FIXED_SET_MIX_train_sub50 \
+    --evaluation_strategy "no" \
     --save_strategy "steps" \
-    --save_steps 100 \
-    --save_total_limit 1 \
-    --learning_rate 1e-4 \
+    --save_steps 50 \
+    --save_total_limit 2 \
+    --learning_rate 2e-5 \
     --weight_decay 0. \
     --warmup_ratio 0.03 \
     --lr_scheduler_type "cosine" \
     --logging_steps 1 \
     --model_max_length 4096 \
     --gradient_checkpointing True \
-    --dataloader_num_workers 16 \
+    --dataloader_num_workers 0 \
     --lazy_preprocess True \
-    --report_to wandb \
+    --report_to none \
     --run_name $RUN_NAME \
     --future_index 1 \
     --predict_future_step 30 \
@@ -82,6 +73,7 @@ torchrun --nnodes=$n_node --nproc_per_node=$NUM_GPUS --master_port=25001 \
     --input_placeholder_diff_index True \
     --ee_loss_coeff 20.0 \
     --hand_loss_coeff 5.0 \
+    --hand_loss_dim 6 \
     --ee_2d_loss_coeff 0.0 \
     --ee_rot_loss_coeff 5.0 \
     --hand_kp_loss_coeff 0.0 \
@@ -96,10 +88,10 @@ torchrun --nnodes=$n_node --nproc_per_node=$NUM_GPUS --master_port=25001 \
     --include_rot_label True \
     --use_short_language_label True \
     --no_norm_ee_label True \
-    --lazy_preprocess True \
     --tf32 True \
     --merge_hand True \
     --use_mano True \
     --sep_proprio True \
     --sep_query_token True \
     --ee_movement_mask_idx 29 \
+    --loss_use_l1 True

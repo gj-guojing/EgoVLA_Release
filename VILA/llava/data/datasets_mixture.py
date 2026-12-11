@@ -436,6 +436,7 @@ def register_datasets_mixtures():
         # ("otv_sim_fixed_set", "otv_isaaclab_hf_fixed_set", "FIXED_SET", 50),
         ("otv_sim_fixed_set", "EgoVLA_SIM_Processed", "FIXED_SET_MIX", 50),
         ("otv_sim_fixed_set", "processed_data_otv_stack_can", "STACK_CAN_MIX", 50),
+        ("otv_sim_fixed_set", "processed_data_otv_scanner", "SCANNER_MIX", 50),
     ]:
         for set_name in ["train"]:
             print(f"{dataset_name}_{data_version}_{set_name}")
